@@ -81,7 +81,7 @@ class HiveBackupStore implements BackupStore {
       final payload = BackupPayload.fromJson(
         Map<String, dynamic>.from(decoded),
       );
-      if (payload.userId != userId) {
+      if (payload.userId == null || payload.userId != userId) {
         throw const BackupException(
           'Backup ini milik akun lain dan tidak dapat dipulihkan.',
         );
@@ -102,7 +102,7 @@ class HiveBackupStore implements BackupStore {
       final encoded = jsonEncode(payload.toJson());
       final metadata = BackupMetadata(
         userId: userId,
-        lastBackupAt: payload.createdAt,
+        lastBackupAt: payload.exportedAt,
         transactionCount: payload.transactionCount,
         categoryCount: payload.categoryCount,
         sizeBytes: utf8.encode(encoded).length,

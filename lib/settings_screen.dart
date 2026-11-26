@@ -285,7 +285,7 @@ class SettingsScreen extends StatelessWidget {
               subtitle: Text(
                 authProvider.isLoggedIn
                     ? 'Masuk sebagai ${authProvider.currentUser!.email}'
-                    : 'Belum masuk • backup & auto-restore nonaktif',
+                    : 'Belum masuk • snapshot akun & auto-restore nonaktif',
                 style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
               ),
               trailing: Icon(

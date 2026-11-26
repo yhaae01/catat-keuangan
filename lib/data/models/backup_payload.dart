@@ -1,26 +1,27 @@
 import 'category_model.dart';
 import 'transaction_model.dart';
 
-/// Snapshot terstruktur data aplikasi milik satu akun.
+/// Snapshot terstruktur data aplikasi.
 ///
-/// Payload ini disimpan sebagai JSON di `BackupStore`, sehingga mudah
-/// dipindahkan ke penyimpanan cloud apa pun tanpa mengubah logika Hive.
+/// Payload yang disimpan sebagai snapshot akun selalu memiliki [userId].
+/// Payload hasil ekspor file dapat memiliki `userId` null bila dibuat tanpa
+/// login, sehingga file tetap bisa dipakai untuk memindahkan data lokal.
 class BackupPayload {
-  static const int schemaVersion = 1;
+  static const int schemaVersion = 2;
 
   final int version;
-  final String userId;
-  final DateTime createdAt;
+  final String? userId;
+  final DateTime exportedAt;
   final List<TransactionModel> transactions;
   final List<CategoryModel> categories;
   final Map<String, dynamic> preferences;
 
   const BackupPayload({
-    required this.userId,
-    required this.createdAt,
+    required this.exportedAt,
     required this.transactions,
     required this.categories,
     required this.preferences,
+    this.userId,
     this.version = schemaVersion,
   });
 
@@ -28,20 +29,26 @@ class BackupPayload {
   int get categoryCount => categories.length;
 
   Map<String, dynamic> toJson() {
-    return {
+    final json = <String, dynamic>{
       'version': version,
-      'userId': userId,
-      'createdAt': createdAt.toIso8601String(),
+      'exportedAt': exportedAt.toIso8601String(),
       'transactions': transactions.map((tx) => tx.toMap()).toList(),
       'categories': categories.map((category) => category.toMap()).toList(),
       'preferences': preferences,
     };
+
+    final normalizedUserId = userId?.trim();
+    if (normalizedUserId != null && normalizedUserId.isNotEmpty) {
+      json['userId'] = normalizedUserId;
+    }
+    return json;
   }
 
   factory BackupPayload.fromJson(Map<String, dynamic> json) {
     final rawTransactions = json['transactions'];
     final rawCategories = json['categories'];
     final rawPreferences = json['preferences'];
+    final rawUserId = json['userId'];
 
     final transactions = <TransactionModel>[];
     if (rawTransactions is List) {
@@ -72,12 +79,16 @@ class BackupPayload {
       }
     }
 
+    // `createdAt` dibaca untuk kompatibilitas dengan backup versi pertama.
+    final rawExportedAt = json['exportedAt'] ?? json['createdAt'];
+
     return BackupPayload(
       version: (json['version'] as num?)?.toInt() ?? schemaVersion,
-      userId: json['userId'] as String,
-      createdAt:
-          DateTime.tryParse(json['createdAt'] as String? ?? '') ??
-          DateTime.now(),
+      userId: rawUserId is String && rawUserId.trim().isNotEmpty
+          ? rawUserId
+          : null,
+      exportedAt:
+          DateTime.tryParse(rawExportedAt as String? ?? '') ?? DateTime.now(),
       transactions: transactions,
       categories: categories,
       preferences: preferences,
@@ -85,7 +96,7 @@ class BackupPayload {
   }
 }
 
-/// Informasi ringkas backup terakhir untuk sebuah akun.
+/// Informasi ringkas backup snapshot terakhir untuk sebuah akun.
 class BackupMetadata {
   final String userId;
   final DateTime lastBackupAt;

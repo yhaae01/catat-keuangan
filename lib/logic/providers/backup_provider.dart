@@ -14,7 +14,7 @@ import 'transaction_provider.dart';
 
 enum AutoRestoreStatus { noUser, noBackup, restored, needsConfirmation, failed }
 
-/// Mengatur backup manual/otomatis dan restore data akun.
+/// Mengatur backup manual/otomatis, ekspor/impor file, dan restore data akun.
 class BackupProvider extends ChangeNotifier {
   static const Duration _autoBackupDelay = Duration(seconds: 2);
 
@@ -27,8 +27,11 @@ class BackupProvider extends ChangeNotifier {
   Timer? _autoBackupTimer;
   bool _disposed = false;
   bool _suppressAutoBackup = false;
+  bool _startupAutoRestoreChecked = false;
 
   BackupMetadata? _lastBackup;
+  String? _lastExportPath;
+  String? _lastExportFileName;
   bool _isBackingUp = false;
   bool _isRestoring = false;
   String? _message;
@@ -56,6 +59,8 @@ class BackupProvider extends ChangeNotifier {
   BackupMetadata? get lastBackup => _lastBackup;
   DateTime? get lastBackupAt => _lastBackup?.lastBackupAt;
   bool get hasBackup => _lastBackup != null;
+  String? get lastExportPath => _lastExportPath;
+  String? get lastExportFileName => _lastExportFileName;
   bool get isBackingUp => _isBackingUp;
   bool get isRestoring => _isRestoring;
   bool get isBusy => _isBackingUp || _isRestoring;
@@ -85,17 +90,58 @@ class BackupProvider extends ChangeNotifier {
     }
   }
 
+  /// Backup Data: membuat snapshot akun (jika login) sekaligus file JSON.
   Future<bool> backupNow() async {
-    return _performBackup(showFeedback: true);
+    if (_isBackingUp) return false;
+
+    _isBackingUp = true;
+    _safeNotify();
+
+    try {
+      final user = _authProvider.currentUser;
+      final result = await _backupService.exportToFile(userId: user?.id);
+
+      _lastExportPath = result.path;
+      _lastExportFileName = result.fileName;
+
+      if (user != null) {
+        _lastBackup = result.metadata ?? await _backupService.metadata(user.id);
+      } else {
+        _lastBackup = null;
+      }
+
+      final destination = user == null
+          ? 'File backup berhasil dibuat'
+          : 'Backup akun dan file JSON berhasil dibuat';
+      _setMessage(
+        '$destination: ${result.fileName} '
+        '(${result.transactionCount} transaksi, '
+        '${result.categoryCount} kategori).',
+        isError: false,
+      );
+      return true;
+    } on BackupException catch (error) {
+      _setMessage(error.message, isError: true);
+      return false;
+    } catch (_) {
+      _setMessage('Backup gagal. Coba lagi.', isError: true);
+      return false;
+    } finally {
+      _isBackingUp = false;
+      _safeNotify();
+    }
   }
 
-  /// Restore manual. [replaceLocal] true akan menimpa seluruh data lokal.
+  /// Restore manual dari snapshot akun. [replaceLocal] menimpa data lokal.
   Future<RestoreResult?> restoreNow({bool replaceLocal = false}) async {
     if (_isRestoring) return null;
 
     final user = _authProvider.currentUser;
     if (user == null) {
-      _setMessage('Silakan masuk ke akun sebelum restore.', isError: true);
+      _setMessage(
+        'Silakan masuk ke akun sebelum restore snapshot.',
+        isError: true,
+      );
       return null;
     }
 
@@ -132,11 +178,65 @@ class BackupProvider extends ChangeNotifier {
     }
   }
 
+  /// Import file JSON pilihan pengguna ke Hive.
+  Future<RestoreResult?> importFromFile({
+    required List<int> bytes,
+    required String fileName,
+    bool replaceLocal = false,
+  }) async {
+    if (_isRestoring) return null;
+
+    _isRestoring = true;
+    _suppressAutoBackup = true;
+    _autoBackupTimer?.cancel();
+    _safeNotify();
+
+    try {
+      final payload = await _backupService.readPayloadFromBytes(
+        bytes,
+        sourceName: fileName,
+      );
+      final currentUserId = _authProvider.currentUser?.id;
+      final result = await _backupService.restoreFromPayload(
+        payload,
+        replaceLocal: replaceLocal,
+        currentUserId: currentUserId,
+      );
+
+      _refreshLocalState();
+      _loadSettings();
+      if (currentUserId != null) {
+        await refreshMetadata();
+      }
+
+      _setMessage(
+        'Import "$fileName" berhasil. ${result.summary}',
+        isError: false,
+      );
+      return result;
+    } on BackupException catch (error) {
+      _setMessage(error.message, isError: true);
+      return null;
+    } catch (_) {
+      _setMessage(
+        'Import file backup gagal. Pastikan file JSON valid lalu coba lagi.',
+        isError: true,
+      );
+      return null;
+    } finally {
+      _isRestoring = false;
+      _suppressAutoBackup = false;
+      _autoBackupTimer?.cancel();
+      _safeNotify();
+    }
+  }
+
   /// Dipanggil setelah login/register berhasil.
   ///
   /// Auto-restore berjalan bila lokal masih kosong, atau bila pengguna
   /// mengaktifkan "Auto-restore saat login". Bila nonaktif dan lokal sudah
-  /// berisi data, UI akan meminta konfirmasi.
+  /// berisi data, UI akan meminta konfirmasi. Restore gabungan tidak menghapus
+  /// data baru secara diam-diam.
   Future<AutoRestoreStatus> handleLogin() async {
     final user = _authProvider.currentUser;
     if (user == null) return AutoRestoreStatus.noUser;
@@ -152,30 +252,47 @@ class BackupProvider extends ChangeNotifier {
       _lastBackup = metadata;
       _safeNotify();
 
-      if (_isLocalEffectivelyEmpty()) {
-        final result = await restoreNow(replaceLocal: true);
-        return result == null
-            ? AutoRestoreStatus.failed
-            : AutoRestoreStatus.restored;
-      }
+      final shouldRestore = _isLocalEffectivelyEmpty() || _autoRestoreOnLogin;
+      if (!shouldRestore) return AutoRestoreStatus.needsConfirmation;
 
-      if (_autoRestoreOnLogin) {
-        final result = await restoreNow(replaceLocal: false);
-        return result == null
-            ? AutoRestoreStatus.failed
-            : AutoRestoreStatus.restored;
-      }
-
-      return AutoRestoreStatus.needsConfirmation;
+      final result = await restoreNow(replaceLocal: false);
+      return result == null
+          ? AutoRestoreStatus.failed
+          : AutoRestoreStatus.restored;
     } on BackupException catch (error) {
       _setMessage(error.message, isError: true);
       return AutoRestoreStatus.failed;
     } catch (_) {
-      _setMessage(
-        'Gagal memeriksa backup akun. Periksa koneksi lalu coba lagi.',
-        isError: true,
-      );
+      _setMessage('Gagal memeriksa backup akun. Coba lagi.', isError: true);
       return AutoRestoreStatus.failed;
+    }
+  }
+
+  /// Auto-restore sekali saat aplikasi dibuka dengan sesi aktif dan Hive masih
+  /// kosong. Hanya memulihkan snapshot akun, bukan file sembarang.
+  Future<bool> tryAutoRestoreOnStartup() async {
+    if (_startupAutoRestoreChecked) return false;
+    _startupAutoRestoreChecked = true;
+
+    if (!_autoRestoreOnLogin) return false;
+
+    final user = _authProvider.currentUser;
+    if (user == null || !_isLocalEffectivelyEmpty()) return false;
+
+    try {
+      final metadata = await _backupService.metadata(user.id);
+      if (metadata == null) {
+        _lastBackup = null;
+        _safeNotify();
+        return false;
+      }
+
+      _lastBackup = metadata;
+      _safeNotify();
+      final result = await restoreNow(replaceLocal: false);
+      return result != null;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -211,7 +328,7 @@ class BackupProvider extends ChangeNotifier {
 
       _lastBackup = metadata;
       _setMessage(
-        'Backup berhasil: ${metadata.transactionCount} transaksi, '
+        'Backup otomatis berhasil: ${metadata.transactionCount} transaksi, '
         '${metadata.categoryCount} kategori tersimpan.',
         isError: false,
       );
@@ -220,7 +337,7 @@ class BackupProvider extends ChangeNotifier {
       _setMessage(error.message, isError: true);
       return false;
     } catch (_) {
-      _setMessage('Backup gagal. Coba lagi.', isError: true);
+      _setMessage('Backup otomatis gagal. Coba lagi.', isError: true);
       return false;
     } finally {
       _isBackingUp = false;
@@ -231,6 +348,8 @@ class BackupProvider extends ChangeNotifier {
   void _handleAuthChanged() {
     _message = null;
     _messageIsError = false;
+    _lastExportPath = null;
+    _lastExportFileName = null;
     refreshMetadata();
   }
 
@@ -253,7 +372,8 @@ class BackupProvider extends ChangeNotifier {
 
   bool _isLocalEffectivelyEmpty() {
     // Fresh install hanya memiliki 14 kategori bawaan dan belum punya
-    // transaksi. Kondisi ini aman untuk restore penuh (replace).
+    // transaksi. Kondisi ini memicu auto-restore gabungan tanpa konfirmasi;
+    // auto-restore tidak pernah memakai mode Timpa.
     return _transactionProvider.transactions.isEmpty &&
         _categoryProvider.categories.length <= 14;
   }

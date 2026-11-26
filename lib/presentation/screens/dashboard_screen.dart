@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../core/utils/currency_helper.dart';
 import '../../data/models/transaction_model.dart';
 import '../../logic/providers/auth_provider.dart';
+import '../../logic/providers/backup_provider.dart';
 import '../../logic/providers/category_provider.dart';
 import '../../logic/providers/transaction_provider.dart';
 import '../../theme_provider.dart';
@@ -22,6 +23,27 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+
+      final backup = context.read<BackupProvider>();
+      final restored = await backup.tryAutoRestoreOnStartup();
+      if (!mounted || !restored) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            backup.message ??
+                'Data akun dipulihkan otomatis dari backup terakhir.',
+          ),
+        ),
+      );
+    });
+  }
+
   /// Membuka halaman AddTransactionScreen (full-page form)
   void _openAddTransactionScreen({TransactionModel? transactionToEdit}) {
     Navigator.push(

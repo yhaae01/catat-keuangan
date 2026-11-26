@@ -1,12 +1,16 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../logic/providers/auth_provider.dart';
 import '../../logic/providers/backup_provider.dart';
 import 'login_screen.dart';
 
 enum _RestoreMode { merge, replace }
+
+enum _RestoreSource { snapshot, file }
 
 class AccountBackupScreen extends StatefulWidget {
   const AccountBackupScreen({super.key});
@@ -41,20 +45,39 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
     final success = await backup.backupNow();
 
     if (!mounted) return;
+    final filePath = success ? backup.lastExportPath : null;
     _showSnack(
       backup.message ??
           (success ? 'Backup berhasil disimpan.' : 'Backup gagal.'),
       isError: !success,
+      action: filePath == null
+          ? null
+          : SnackBarAction(
+              label: 'Bagikan',
+              onPressed: () => _shareBackupFile(filePath),
+            ),
     );
   }
 
   Future<void> _restoreNow() async {
-    final mode = await _chooseRestoreMode();
+    final source = await _chooseRestoreSource();
+    if (!mounted || source == null) return;
+
+    if (source == _RestoreSource.file) {
+      await _importFromFile();
+      return;
+    }
+
+    final mode = await _chooseRestoreMode(
+      title: 'Restore Snapshot Akun',
+      description:
+          'Pilih cara memulihkan snapshot akun ke penyimpanan lokal Hive.',
+    );
     if (!mounted || mode == null) return;
 
     if (mode == _RestoreMode.replace) {
       final confirmed = await _confirmReplace();
-      if (!mounted || confirmed != true) return;
+      if (!mounted || !confirmed) return;
     }
 
     final backup = context.read<BackupProvider>();
@@ -67,6 +90,156 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
       result?.summary ?? backup.message ?? 'Restore gagal.',
       isError: result == null,
     );
+  }
+
+  Future<_RestoreSource?> _chooseRestoreSource() {
+    final theme = Theme.of(context);
+    final auth = context.read<AuthProvider>();
+    final backup = context.read<BackupProvider>();
+    final metadata = backup.lastBackup;
+    final snapshotAvailable = auth.isLoggedIn && metadata != null;
+    final snapshotSubtitle = !auth.isLoggedIn
+        ? 'Masuk ke akun dan buat backup terlebih dahulu.'
+        : metadata == null
+        ? 'Belum ada snapshot. Jalankan Backup Data terlebih dahulu.'
+        : 'Backup ${DateFormat('d MMM yyyy, HH:mm', 'id_ID').format(metadata.lastBackupAt)}'
+              ' • ${metadata.transactionCount} transaksi';
+
+    return showModalBottomSheet<_RestoreSource>(
+      context: context,
+      backgroundColor: theme.cardTheme.color ?? theme.colorScheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Restore Data',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Pilih sumber data yang ingin dipulihkan ke Hive:',
+                  style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+                ),
+                const SizedBox(height: 16),
+                _RestoreOptionTile(
+                  icon: Icons.cloud_download_rounded,
+                  color: theme.colorScheme.primary,
+                  title: 'Snapshot akun',
+                  subtitle: snapshotSubtitle,
+                  enabled: snapshotAvailable,
+                  onTap: snapshotAvailable
+                      ? () =>
+                            Navigator.pop(sheetContext, _RestoreSource.snapshot)
+                      : null,
+                ),
+                const SizedBox(height: 10),
+                _RestoreOptionTile(
+                  icon: Icons.upload_file_rounded,
+                  color: const Color(0xFF2563EB),
+                  title: 'File JSON',
+                  subtitle:
+                      'Pilih file backup .json dari penyimpanan atau cloud.',
+                  onTap: () => Navigator.pop(sheetContext, _RestoreSource.file),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _importFromFile() async {
+    PlatformFile? picked;
+    try {
+      picked = await FilePicker.pickFile(
+        dialogTitle: 'Pilih file backup JSON',
+        type: FileType.custom,
+        allowedExtensions: ['json'],
+      );
+    } catch (_) {
+      if (mounted) {
+        _showSnack(
+          'Tidak dapat membuka pemilih file. Coba lagi.',
+          isError: true,
+        );
+      }
+      return;
+    }
+
+    if (!mounted || picked == null) return;
+
+    final mode = await _chooseRestoreMode(
+      title: 'Import File Backup',
+      description: 'File: ${picked.name}',
+    );
+    if (!mounted || mode == null) return;
+
+    if (mode == _RestoreMode.replace) {
+      final confirmed = await _confirmReplace();
+      if (!mounted || !confirmed) return;
+    }
+
+    List<int> bytes;
+    try {
+      bytes = await picked.readAsBytes();
+    } catch (_) {
+      if (mounted) {
+        _showSnack(
+          'File backup tidak dapat dibaca. Pastikan file tidak rusak.',
+          isError: true,
+        );
+      }
+      return;
+    }
+
+    if (!mounted) return;
+    final backup = context.read<BackupProvider>();
+    final result = await backup.importFromFile(
+      bytes: bytes,
+      fileName: picked.name,
+      replaceLocal: mode == _RestoreMode.replace,
+    );
+
+    if (!mounted) return;
+    _showSnack(
+      result != null
+          ? (backup.message ?? result.summary)
+          : (backup.message ?? 'Import file backup gagal.'),
+      isError: result == null,
+    );
+  }
+
+  Future<void> _shareBackupFile(String path) async {
+    if (!mounted) return;
+    final box = context.findRenderObject() as RenderBox?;
+
+    try {
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(path, mimeType: 'application/json')],
+          subject: 'Backup Catat Keuangan',
+          text: 'Backup data Catat Keuangan',
+          sharePositionOrigin: box == null
+              ? null
+              : box.localToGlobal(Offset.zero) & box.size,
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      _showSnack(
+        'File backup tidak dapat dibagikan. File tetap tersimpan di $path',
+        isError: true,
+      );
+    }
   }
 
   Future<void> _logout() async {
@@ -103,7 +276,10 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
     );
   }
 
-  Future<_RestoreMode?> _chooseRestoreMode() {
+  Future<_RestoreMode?> _chooseRestoreMode({
+    required String title,
+    String? description,
+  }) {
     final theme = Theme.of(context);
 
     return showModalBottomSheet<_RestoreMode>(
@@ -120,13 +296,17 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Restore Data Backup',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Pilih cara memulihkan data ke penyimpanan lokal:',
+                  description ??
+                      'Pilih cara memulihkan data ke penyimpanan lokal:',
                   style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
                 ),
                 const SizedBox(height: 16),
@@ -184,11 +364,16 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
     return result ?? false;
   }
 
-  void _showSnack(String message, {required bool isError}) {
+  void _showSnack(
+    String message, {
+    required bool isError,
+    SnackBarAction? action,
+  }) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
         backgroundColor: isError ? Theme.of(context).colorScheme.error : null,
+        action: action,
       ),
     );
   }
@@ -214,10 +399,7 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
           const _SectionLabel('Backup Data'),
           const SizedBox(height: 10),
 
-          if (auth.isLoggedIn)
-            _buildBackupCard(context, backup, primary)
-          else
-            _buildLoginRequiredCard(context, primary),
+          _buildBackupCard(context, auth, backup, primary),
 
           const SizedBox(height: 24),
           const _SectionLabel('Pengaturan Sinkronisasi'),
@@ -260,7 +442,8 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
                     style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
                   ),
                   subtitle: Text(
-                    'Pulihkan backup akun secara otomatis setiap kali berhasil masuk.',
+                    'Pulihkan backup akun saat login, atau saat aplikasi dibuka '
+                    'dengan sesi aktif dan data lokal masih kosong.',
                     style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
                   ),
                 ),
@@ -286,10 +469,12 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Backup disimpan sebagai snapshot JSON terstruktur per akun. '
-                      'Hive tetap menjadi sumber data utama agar aplikasi tetap '
-                      'cepat dan bisa dipakai offline. Logout tidak menghapus '
-                      'data lokal maupun backup akun.',
+                      'Backup Data membuat snapshot JSON per akun di Hive dan file '
+                      '.json di folder dokumen aplikasi yang dapat dibagikan. '
+                      'Import memvalidasi versi & struktur file, lalu menggabungkan '
+                      'data berdasarkan id unik agar tidak menggandakan transaksi. '
+                      'Hive tetap menjadi sumber data utama dan aplikasi tetap '
+                      'bisa dipakai offline.',
                       style: TextStyle(
                         fontSize: 12,
                         height: 1.45,
@@ -400,8 +585,9 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
             ),
             const SizedBox(height: 12),
             Text(
-              'Kamu tetap bisa mencatat keuangan tanpa akun. Masuk atau daftar '
-              'untuk mengaktifkan backup dan pemulihan data milikmu.',
+              'Kamu tetap bisa mencatat keuangan tanpa akun. Backup Data tetap '
+              'dapat membuat file JSON; masuk atau daftar untuk snapshot akun, '
+              'backup otomatis, dan auto-restore.',
               style: TextStyle(
                 fontSize: 13,
                 height: 1.45,
@@ -434,49 +620,25 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
     );
   }
 
-  Widget _buildLoginRequiredCard(BuildContext context, Color primary) {
-    return Card(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          children: [
-            Icon(
-              Icons.cloud_off_rounded,
-              size: 34,
-              color: Colors.grey.shade400,
-            ),
-            const SizedBox(height: 10),
-            const Text(
-              'Belum ada akun aktif',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Backup dan restore hanya tersedia setelah kamu masuk.',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
-            ),
-            const SizedBox(height: 12),
-            TextButton.icon(
-              onPressed: () => _openLogin(),
-              icon: const Icon(Icons.login_rounded, size: 18),
-              label: const Text('Masuk ke akun'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildBackupCard(
     BuildContext context,
+    AuthProvider auth,
     BackupProvider backup,
     Color primary,
   ) {
     final theme = Theme.of(context);
     final metadata = backup.lastBackup;
     final message = backup.message;
+    final isLoggedIn = auth.isLoggedIn;
+
+    final subtitle = !isLoggedIn
+        ? 'Buat file JSON tanpa akun, atau masuk untuk snapshot akun.'
+        : metadata == null
+        ? 'Belum pernah backup untuk akun ini'
+        : DateFormat(
+            'd MMMM yyyy, HH:mm',
+            'id_ID',
+          ).format(metadata.lastBackupAt);
 
     return Card(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -490,7 +652,9 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
                 _iconCircle(
                   metadata != null
                       ? Icons.cloud_done_rounded
-                      : Icons.cloud_outlined,
+                      : isLoggedIn
+                      ? Icons.cloud_outlined
+                      : Icons.folder_outlined,
                   metadata != null ? primary : Colors.grey.shade500,
                 ),
                 const SizedBox(width: 12),
@@ -498,21 +662,16 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'Backup terakhir',
-                        style: TextStyle(
+                      Text(
+                        isLoggedIn ? 'Backup terakhir' : 'Backup file lokal',
+                        style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        metadata == null
-                            ? 'Belum pernah backup untuk akun ini'
-                            : DateFormat(
-                                'd MMMM yyyy, HH:mm',
-                                'id_ID',
-                              ).format(metadata.lastBackupAt),
+                        subtitle,
                         style: TextStyle(
                           fontSize: 12,
                           color: Colors.grey.shade600,
@@ -545,6 +704,38 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
                     color: primary,
                   ),
                 ),
+              ),
+            ],
+
+            if (backup.lastExportFileName != null) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Icon(
+                    Icons.description_outlined,
+                    size: 15,
+                    color: Colors.grey.shade500,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      backup.lastExportFileName!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: Colors.grey.shade600,
+                      ),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: backup.lastExportPath == null
+                        ? null
+                        : () => _shareBackupFile(backup.lastExportPath!),
+                    icon: const Icon(Icons.share_rounded, size: 16),
+                    label: const Text('Bagikan'),
+                  ),
+                ],
               ),
             ],
 
@@ -606,8 +797,8 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
               const SizedBox(height: 6),
               Text(
                 backup.isRestoring
-                    ? 'Memulihkan data ke penyimpanan lokal...'
-                    : 'Menyimpan backup akun...',
+                    ? 'Memproses restore / import ke Hive...'
+                    : 'Menyiapkan snapshot & file backup...',
                 style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
               ),
             ],
@@ -617,7 +808,7 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
               onPressed: backup.isBusy ? null : _backupNow,
               icon: const Icon(Icons.backup_rounded, size: 19),
               label: Text(
-                backup.isBackingUp ? 'Menyimpan...' : 'Backup Sekarang',
+                backup.isBackingUp ? 'Menyiapkan...' : 'Backup Data',
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
               style: FilledButton.styleFrom(
@@ -629,7 +820,7 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
             ),
             const SizedBox(height: 10),
             OutlinedButton.icon(
-              onPressed: backup.isBusy || metadata == null ? null : _restoreNow,
+              onPressed: backup.isBusy ? null : _restoreNow,
               icon: const Icon(Icons.restore_rounded, size: 19),
               label: Text(
                 backup.isRestoring ? 'Memulihkan...' : 'Restore Data',
@@ -642,10 +833,18 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
                 ),
               ),
             ),
-            if (metadata == null) ...[
+            if (!isLoggedIn) ...[
               const SizedBox(height: 8),
               Text(
-                'Jalankan Backup Sekarang untuk membuat titik pemulihan pertama.',
+                'Backup Data membuat file JSON tanpa akun. Masuk untuk snapshot '
+                'akun, backup otomatis, dan auto-restore.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
+              ),
+            ] else if (metadata == null) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Jalankan Backup Data untuk membuat snapshot akun dan file JSON pertama.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
               ),
@@ -680,57 +879,62 @@ class _RestoreOptionTile extends StatelessWidget {
   final Color color;
   final String title;
   final String subtitle;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
+  final bool enabled;
 
   const _RestoreOptionTile({
     required this.icon,
     required this.color,
     required this.title,
     required this.subtitle,
-    required this.onTap,
+    this.onTap,
+    this.enabled = true,
   });
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.07),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: color.withValues(alpha: 0.22)),
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, color: color, size: 22),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14,
+    return Opacity(
+      opacity: enabled ? 1 : 0.52,
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.07),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: color.withValues(alpha: 0.22)),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, color: color, size: 22),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    subtitle,
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 1.35,
-                      color: Colors.grey.shade600,
+                    const SizedBox(height: 3),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 1.35,
+                        color: Colors.grey.shade600,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
