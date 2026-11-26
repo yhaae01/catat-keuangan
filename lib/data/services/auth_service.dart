@@ -31,13 +31,20 @@ class AuthService {
   static final RegExp _emailPattern = RegExp(r'^[\w.+-]+@[\w-]+\.[\w.-]+$');
 
   final HiveService _hiveService;
+  final sb.SupabaseClient? _cloudClientOverride;
   final Uuid _uuid = const Uuid();
 
-  AuthService({HiveService? hiveService})
-    : _hiveService = hiveService ?? HiveService();
+  AuthService({HiveService? hiveService, sb.SupabaseClient? cloudClient})
+    : _hiveService = hiveService ?? HiveService(),
+      _cloudClientOverride = cloudClient;
 
-  bool get isCloudConfigured => CloudConfig.isConfigured;
-  bool get isCloudMode => SupabaseRuntime.isReady;
+  bool get isCloudConfigured =>
+      CloudConfig.isConfigured || _cloudClientOverride != null;
+  bool get isCloudMode =>
+      _cloudClientOverride != null || SupabaseRuntime.isReady;
+
+  sb.SupabaseClient? get _cloudClient =>
+      _cloudClientOverride ?? SupabaseRuntime.client;
 
   Box<dynamic> get _box {
     try {
@@ -55,7 +62,7 @@ class AuthService {
   /// perangkat. Mode lokal tetap membaca `session_user_id` dari Hive.
   AppUser? get currentUser {
     if (isCloudMode) {
-      final cloudUser = SupabaseRuntime.client?.auth.currentUser;
+      final cloudUser = _cloudClient?.auth.currentUser;
       if (cloudUser == null) return null;
       return _fromCloudUser(cloudUser);
     }
@@ -197,7 +204,7 @@ class AuthService {
 
   /// Menghapus sesi aktif. Data Hive milik pengguna tidak dihapus.
   Future<void> logout() async {
-    final client = SupabaseRuntime.client;
+    final client = _cloudClient;
     if (client != null && client.auth.currentSession != null) {
       try {
         // Scope lokal menghapus sesi perangkat ini tanpa mengeluarkan
@@ -223,7 +230,7 @@ class AuthService {
     required String password,
     required String displayName,
   }) async {
-    final client = SupabaseRuntime.client;
+    final client = _cloudClient;
     if (client == null) {
       throw const AuthException(
         'Cloud belum siap. Gunakan mode lokal atau coba lagi nanti.',
@@ -271,7 +278,7 @@ class AuthService {
     required String email,
     required String password,
   }) async {
-    final client = SupabaseRuntime.client;
+    final client = _cloudClient;
     if (client == null) {
       throw const AuthException(
         'Cloud belum siap. Gunakan mode lokal atau coba lagi nanti.',

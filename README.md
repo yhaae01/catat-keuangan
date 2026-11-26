@@ -181,7 +181,10 @@ catat_keuangan/
 │  ├─ main.dart                    # Inisialisasi Hive, Supabase & Provider
 │  ├─ settings_screen.dart         # Pengaturan tema, ekspor, akun & backup
 │  └─ theme_provider.dart
-└─ test/                          # Unit dan widget test
+├─ test/                          # Unit, widget, dan test integrasi Supabase
+├─ integration_test/              # Test UI dua perangkat di emulator/perangkat
+├─ .env                           # Kredensial lokal (diabaikan git)
+└─ .env.example                   # Template variabel environment
 ```
 
 ## Box Hive
@@ -212,7 +215,9 @@ Tanpa kredensial cloud, aplikasi langsung berjalan dalam mode lokal. Untuk sinkr
 
 ## Sinkronisasi Cloud (Supabase)
 
-Sinkronisasi cloud bersifat **opsional**. Tanpa `SUPABASE_URL` dan `SUPABASE_ANON_KEY`, aplikasi tetap berjalan sepenuhnya lokal dan semua fitur backup file/Hive tetap tersedia.
+Sinkronisasi cloud bersifat **opsional**. Tanpa `SUPABASE_URL` dan `SUPABASE_PUBLISHABLE_KEY` (atau alias lama `SUPABASE_ANON_KEY`), aplikasi tetap berjalan sepenuhnya lokal dan semua fitur backup file/Hive tetap tersedia.
+
+Kredensial project disimpan di `.env` pada root proyek (diabaikan git). Lihat langkah 4 di bawah.
 
 ### 1. Buat project Supabase
 1. Buat project di [supabase.com](https://supabase.com).
@@ -249,28 +254,62 @@ Dengan policy ini, pengguna hanya bisa membaca dan menulis baris miliknya sendir
 ### 3. Ambil URL dan kunci
 Buka **Project Settings → API** (atau **API Keys**):
 - **Project URL** → `SUPABASE_URL`
-- **Publishable key** / legacy **anon key** → `SUPABASE_ANON_KEY`
+- **Publishable key** / legacy **anon key** → `SUPABASE_PUBLISHABLE_KEY` (nama lama `SUPABASE_ANON_KEY` juga diterima)
+- **Secret key** / legacy `service_role` → `SUPABASE_SECRET_KEY`, hanya untuk operasi server
 
 Jangan pernah memakai `service_role` / secret key di aplikasi Flutter. Kunci tersebut melewati RLS.
 
-### 4. Jalankan atau build dengan kredensial
+### 4. Simpan kredensial di `.env`
+Kredensial disimpan di file `.env` pada root proyek. File ini **diabaikan git** (lihat `.gitignore`), sedangkan template tanpa rahasia tersedia di `.env.example`:
+
 ```bash
+cp .env.example .env
+```
+
+Isi `.env`:
+
+```dotenv
+SUPABASE_URL=https://PROJECT-ANDA.supabase.co
+SUPABASE_PUBLISHABLE_KEY=PASTE_PUBLISHABLE_KEY_DI_SINI
+SUPABASE_SECRET_KEY=PASTE_SECRET_KEY_DI_SINI
+SUPABASE_JWKS_URL=https://PROJECT-ANDA.supabase.co/auth/v1/.well-known/jwks.json
+CLOUD_SYNC_DISABLED=false
+```
+
+| Variabel | Dipakai oleh | Keterangan |
+| --- | --- | --- |
+| `SUPABASE_URL` | Aplikasi & test | URL project. |
+| `SUPABASE_PUBLISHABLE_KEY` | Aplikasi & test | Kunci publik untuk klien; aman dibundel karena dibatasi RLS. `SUPABASE_ANON_KEY` diterima sebagai alias. |
+| `SUPABASE_SECRET_KEY` | Hanya tooling server | Melewati RLS. **Jangan** dipakai di aplikasi, jangan pernah dimasukkan ke `--dart-define` atau build. |
+| `SUPABASE_JWKS_URL` | Referensi | Endpoint JWKS untuk verifikasi JWT di sisi server bila dibutuhkan. |
+| `CLOUD_SYNC_DISABLED` | Aplikasi | `true` memaksa mode lokal meskipun kredensial tersedia. |
+
+Catatan penting: aplikasi Flutter membaca konfigurasi lewat `--dart-define` saat **compile** (`String.fromEnvironment`), bukan dengan membaca `.env` saat runtime. Jadi `.env` berfungsi sebagai satu sumber nilai untuk perintah shell — muat dulu ke environment, lalu teruskan ke Flutter:
+
+```bash
+set -a; . ./.env; set +a
+```
+
+### 5. Jalankan atau build dengan kredensial
+```bash
+set -a; . ./.env; set +a
 flutter run \
-  --dart-define=SUPABASE_URL=https://PROJECT-ANDA.supabase.co \
-  --dart-define=SUPABASE_ANON_KEY=PASTE_PUBLISHABLE_KEY_DI_SINI
+  --dart-define=SUPABASE_URL="$SUPABASE_URL" \
+  --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY"
 ```
 
 Untuk build release, sertakan `--dart-define` yang sama:
 
 ```bash
+set -a; . ./.env; set +a
 flutter build apk --release \
-  --dart-define=SUPABASE_URL=https://PROJECT-ANDA.supabase.co \
-  --dart-define=SUPABASE_ANON_KEY=PASTE_PUBLISHABLE_KEY_DI_SINI
+  --dart-define=SUPABASE_URL="$SUPABASE_URL" \
+  --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY"
 ```
 
-`SUPABASE_PUBLISHABLE_KEY` juga diterima sebagai nama variabel alternatif. Gunakan `--dart-define=CLOUD_SYNC_DISABLED=true` untuk memaksa mode lokal meskipun kredensial ikut terbawa.
+Gunakan `--dart-define=CLOUD_SYNC_DISABLED=true` untuk memaksa mode lokal meskipun kredensial ikut terbawa.
 
-### 5. Cara kerja sinkronisasi
+### 6. Cara kerja sinkronisasi
 1. Daftar/masuk akun cloud di perangkat pertama, lalu tekan **Backup Data**. Snapshot tersimpan di Hive, file JSON dibuat, dan snapshot di-*upsert* ke `backups`.
 2. Di perangkat kedua, masuk dengan email + kata sandi yang sama. Aplikasi memeriksa snapshot cloud; jika Hive masih kosong dan auto-restore aktif, snapshot dipulihkan otomatis dengan mode gabung.
 3. Perubahan transaksi/kategori/tema memicu backup otomatis 2 detik kemudian dan ikut diunggah ke cloud.
@@ -360,6 +399,69 @@ Analisis statis dan pengujian:
 flutter analyze
 flutter test
 ```
+
+### Test integrasi Supabase (opsional)
+`test/supabase_integration_test.dart` menguji alur nyata: daftar akun, unggah backup dari perangkat A, lalu restore snapshot yang sama di perangkat B memakai dua klien Supabase dengan sesi terpisah. Tanpa kredensial, test otomatis di-*skip* dan tidak memengaruhi suite biasa.
+
+Prasyarat:
+- Migration `supabase/migrations/20261126000000_create_backups.sql` sudah dijalankan.
+- **Confirm email** dinonaktifkan sementara di **Authentication → Providers → Email**. Jika masih aktif, test akan di-skip dengan pesan yang jelas.
+- Gunakan project Supabase khusus pengujian. Test membuat akun dengan email unik, menghapus baris backup-nya, lalu menghapus akun uji tersebut lewat Admin API.
+- `SUPABASE_SECRET_KEY` tersedia di `.env` agar pembersihan akun berjalan. Kunci ini hanya dipakai proses test (`apikey` pada `/auth/v1/admin/users`), **tidak** diteruskan ke aplikasi. Tanpa kunci tersebut, test tetap lulus tetapi mencetak pesan bahwa akun uji dibiarkan dan harus dihapus manual dari **Authentication → Users**.
+- File `.env` sudah berisi `SUPABASE_URL` dan `SUPABASE_PUBLISHABLE_KEY`.
+
+Jalankan memakai nilai dari `.env`:
+
+```bash
+set -a; . ./.env; set +a
+flutter test test/supabase_integration_test.dart
+```
+
+Test membaca environment variable proses (`SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` atau `SUPABASE_ANON_KEY`), jadi nilai dari `.env` langsung terpakai. Bisa juga lewat `--dart-define`:
+
+```bash
+flutter test test/supabase_integration_test.dart \
+  --dart-define=SUPABASE_URL="$SUPABASE_URL" \
+  --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY"
+```
+
+Gunakan kunci anon/publishable, bukan `service_role`/secret key.
+
+### Test integrasi UI dua perangkat (opsional)
+`integration_test/device_sync_flow_test.dart` menjalankan **aplikasi asli** di emulator/perangkat dan menelusuri alur dari sisi UI:
+
+- **Peran `seed`** — daftar akun cloud dari halaman **Akun & Backup**, catat transaksi lewat form, tekan **Backup Data**, lalu memastikan snackbar berhasil dan status **Sinkron cloud aktif**.
+- **Peran `restore`** — dijalankan setelah data aplikasi dikosongkan (meniru perangkat baru): login dengan akun yang sama, auto-restore memulihkan snapshot cloud, transaksi hasil restore muncul di dashboard.
+
+Prasyarat: emulator/perangkat Android atau iOS aktif, `.env` terisi, migration SQL sudah dijalankan, dan **Confirm email** nonaktif.
+
+```bash
+set -a; . ./.env; set +a
+EMAIL="ui.flow.$(date +%s)@example.com"
+ADB=~/Library/Android/sdk/platform-tools/adb   # sesuaikan lokasi adb
+
+# Perangkat A
+flutter test integration_test/device_sync_flow_test.dart -d emulator-5554 \
+  --dart-define=SUPABASE_URL="$SUPABASE_URL" \
+  --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY" \
+  --dart-define=FLOW_ROLE=seed --dart-define=FLOW_EMAIL="$EMAIL" \
+  --dart-define=FLOW_PASSWORD='CatatTest123!'
+
+# Kosongkan Hive di perangkat agar peran restore mulai tanpa data lokal
+$ADB shell pm clear com.example.catat_keuangan
+
+# Perangkat B
+flutter test integration_test/device_sync_flow_test.dart -d emulator-5554 \
+  --dart-define=SUPABASE_URL="$SUPABASE_URL" \
+  --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY" \
+  --dart-define=FLOW_ROLE=restore --dart-define=FLOW_EMAIL="$EMAIL" \
+  --dart-define=FLOW_PASSWORD='CatatTest123!'
+```
+
+Catatan:
+- Transaksi uji yang dibuat bernama `Bensin Perangkat A`.
+- `SUPABASE_SECRET_KEY` **tidak** dipakai test UI ini. Akun uji dari alur UI harus dihapus manual dari **Authentication → Users**, atau lewat Admin API.
+- Test integrasi service (`test/supabase_integration_test.dart`) tetap menjadi cara cepat memverifikasi sinkronisasi, sedangkan test UI ini memverifikasi wiring layar, form, dan snackbar.
 
 Build APK release:
 
