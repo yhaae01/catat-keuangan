@@ -22,6 +22,7 @@ dependencies:
   uuid: ^4.6.0
   path_provider: ^2.1.6
   csv: ^8.0.0
+  crypto: ^3.0.7
   pdf: ^3.13.1
   flutter_native_splash: ^2.4.5
 

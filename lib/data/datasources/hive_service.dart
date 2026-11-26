@@ -1,5 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:uuid/uuid.dart';
+
 import '../../core/constants/hive_constants.dart';
 import '../models/category_model.dart';
 import '../models/transaction_model.dart';
@@ -12,6 +13,9 @@ class HiveService {
 
   Box<CategoryModel>? _categoryBox;
   Box<TransactionModel>? _transactionBox;
+  Box<dynamic>? _settingsBox;
+  Box<dynamic>? _authBox;
+  Box<dynamic>? _backupsBox;
 
   Box<CategoryModel> get categoryBox {
     if (_categoryBox != null && _categoryBox!.isOpen) {
@@ -27,6 +31,27 @@ class HiveService {
     }
     // Fallback: return already opened Hive box if available
     return Hive.box<TransactionModel>(HiveConstants.transactionsBox);
+  }
+
+  Box<dynamic> get settingsBox {
+    if (_settingsBox != null && _settingsBox!.isOpen) {
+      return _settingsBox!;
+    }
+    return Hive.box(HiveConstants.settingsBox);
+  }
+
+  Box<dynamic> get authBox {
+    if (_authBox != null && _authBox!.isOpen) {
+      return _authBox!;
+    }
+    return Hive.box(HiveConstants.authBox);
+  }
+
+  Box<dynamic> get backupsBox {
+    if (_backupsBox != null && _backupsBox!.isOpen) {
+      return _backupsBox!;
+    }
+    return Hive.box(HiveConstants.backupsBox);
   }
 
   /// Inisialisasi Hive, mendaftarkan TypeAdapter, dan membuka Boxes
@@ -45,9 +70,15 @@ class HiveService {
     }
 
     // Buka Box untuk Kategori, Transaksi, dan Pengaturan
-    _categoryBox = await Hive.openBox<CategoryModel>(HiveConstants.categoriesBox);
-    _transactionBox = await Hive.openBox<TransactionModel>(HiveConstants.transactionsBox);
-    await Hive.openBox(HiveConstants.settingsBox);
+    _categoryBox = await Hive.openBox<CategoryModel>(
+      HiveConstants.categoriesBox,
+    );
+    _transactionBox = await Hive.openBox<TransactionModel>(
+      HiveConstants.transactionsBox,
+    );
+    _settingsBox = await Hive.openBox(HiveConstants.settingsBox);
+    _authBox = await Hive.openBox(HiveConstants.authBox);
+    _backupsBox = await Hive.openBox(HiveConstants.backupsBox);
 
     // Seed default kategori jika box masih kosong
     await _seedDefaultCategoriesIfEmpty();
@@ -157,5 +188,8 @@ class HiveService {
   Future<void> close() async {
     await _categoryBox?.close();
     await _transactionBox?.close();
+    await _settingsBox?.close();
+    await _authBox?.close();
+    await _backupsBox?.close();
   }
 }

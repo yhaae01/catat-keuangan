@@ -4,6 +4,8 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:provider/provider.dart';
 
 import 'data/datasources/hive_service.dart';
+import 'logic/providers/auth_provider.dart';
+import 'logic/providers/backup_provider.dart';
 import 'logic/providers/category_provider.dart';
 import 'logic/providers/transaction_provider.dart';
 import 'presentation/screens/splash_screen.dart';
@@ -30,8 +32,21 @@ class MyApp extends StatelessWidget {
     return MultiProvider(
       providers: [
         ChangeNotifierProvider(create: (_) => ThemeProvider()),
-        ChangeNotifierProvider(create: (_) => CategoryProvider()),
-        ChangeNotifierProvider(create: (_) => TransactionProvider()),
+        ChangeNotifierProvider(lazy: false, create: (_) => AuthProvider()),
+        ChangeNotifierProvider(lazy: false, create: (_) => CategoryProvider()),
+        ChangeNotifierProvider(
+          lazy: false,
+          create: (_) => TransactionProvider(),
+        ),
+        ChangeNotifierProvider(
+          lazy: false,
+          create: (context) => BackupProvider(
+            context.read<AuthProvider>(),
+            context.read<TransactionProvider>(),
+            context.read<CategoryProvider>(),
+            context.read<ThemeProvider>(),
+          ),
+        ),
       ],
       child: Consumer<ThemeProvider>(
         builder: (context, themeProvider, _) {
@@ -48,4 +63,3 @@ class MyApp extends StatelessWidget {
     );
   }
 }
-

@@ -4,8 +4,8 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'core/constants/hive_constants.dart';
 
 class ThemeProvider extends ChangeNotifier {
-  static const String _isDarkModeKey = 'is_dark_mode';
-  static const String _themeColorKey = 'theme_color';
+  static const String _isDarkModeKey = SettingsKeys.isDarkMode;
+  static const String _themeColorKey = SettingsKeys.themeColor;
 
   static const Map<String, Color> themeColors = {
     'Emerald': Color(0xFF0F766E),
@@ -45,6 +45,12 @@ class ThemeProvider extends ChangeNotifier {
     if (!themeColors.containsKey(_selectedColorName)) {
       _selectedColorName = 'Emerald';
     }
+  }
+
+  /// Memuat ulang preferensi dari Hive, misalnya setelah restore backup.
+  void reloadPreferences() {
+    _initPreferences();
+    notifyListeners();
   }
 
   /// Mengubah mode terang/gelap (Light / Dark Mode)

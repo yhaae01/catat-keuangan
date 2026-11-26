@@ -13,9 +13,15 @@ void main() {
     tempDir = await Directory.systemTemp.createTemp('hive_widget_test_');
     Hive.init(tempDir.path);
 
-    if (!Hive.isAdapterRegistered(0)) Hive.registerAdapter(TransactionTypeAdapter());
-    if (!Hive.isAdapterRegistered(1)) Hive.registerAdapter(CategoryModelAdapter());
-    if (!Hive.isAdapterRegistered(2)) Hive.registerAdapter(TransactionModelAdapter());
+    if (!Hive.isAdapterRegistered(0)) {
+      Hive.registerAdapter(TransactionTypeAdapter());
+    }
+    if (!Hive.isAdapterRegistered(1)) {
+      Hive.registerAdapter(CategoryModelAdapter());
+    }
+    if (!Hive.isAdapterRegistered(2)) {
+      Hive.registerAdapter(TransactionModelAdapter());
+    }
 
     await Hive.openBox<CategoryModel>('categories_box');
     await Hive.openBox<TransactionModel>('transactions_box');

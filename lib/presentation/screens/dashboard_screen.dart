@@ -3,12 +3,14 @@ import 'package:provider/provider.dart';
 
 import '../../core/utils/currency_helper.dart';
 import '../../data/models/transaction_model.dart';
+import '../../logic/providers/auth_provider.dart';
 import '../../logic/providers/category_provider.dart';
 import '../../logic/providers/transaction_provider.dart';
 import '../../theme_provider.dart';
 import '../widgets/balance_card.dart';
 import '../widgets/transaction_item.dart';
 import 'add_transaction_screen.dart';
+import 'account_backup_screen.dart';
 import 'category_screen.dart';
 import '../../settings_screen.dart';
 
@@ -158,6 +160,69 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  Widget _buildLoginPrompt(Color primary) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const AccountBackupScreen()),
+          );
+        },
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: primary.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: primary.withValues(alpha: 0.22)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(
+                  color: primary.withValues(alpha: 0.15),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.cloud_upload_rounded,
+                  color: primary,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Amankan data keuanganmu',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Masuk untuk backup otomatis & restore data akun.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: Colors.grey.shade600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right_rounded, color: Colors.grey.shade400),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   void _confirmDeleteTransaction(BuildContext context, TransactionModel tx) {
     showDialog(
       context: context,
@@ -192,6 +257,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     context.watch<ThemeProvider>();
     final txProvider = context.watch<TransactionProvider>();
     final catProvider = context.watch<CategoryProvider>();
+    final authProvider = context.watch<AuthProvider>();
 
     final theme = Theme.of(context);
     final primary = theme.colorScheme.primary;
@@ -341,6 +407,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       ),
                     ),
                   ),
+
+                  if (!authProvider.isLoggedIn)
+                    SliverToBoxAdapter(child: _buildLoginPrompt(primary)),
 
                   SliverToBoxAdapter(
                     child: Padding(
