@@ -182,7 +182,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _buildLoginPrompt(Color primary) {
+  Widget _buildLoginPrompt(Color primary, {required bool cloudMode}) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
       child: InkWell(
@@ -228,7 +228,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Masuk untuk backup otomatis & restore data akun.',
+                      cloudMode
+                          ? 'Masuk untuk backup otomatis & sinkron antarperangkat.'
+                          : 'Masuk untuk backup otomatis & restore data akun.',
                       style: TextStyle(
                         fontSize: 11.5,
                         color: Colors.grey.shade600,
@@ -431,7 +433,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
 
                   if (!authProvider.isLoggedIn)
-                    SliverToBoxAdapter(child: _buildLoginPrompt(primary)),
+                    SliverToBoxAdapter(
+                      child: _buildLoginPrompt(
+                        primary,
+                        cloudMode: authProvider.isCloudMode,
+                      ),
+                    ),
 
                   SliverToBoxAdapter(
                     child: Padding(

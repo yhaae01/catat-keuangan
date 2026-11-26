@@ -49,7 +49,7 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
     _showSnack(
       backup.message ??
           (success ? 'Backup berhasil disimpan.' : 'Backup gagal.'),
-      isError: !success,
+      isError: backup.messageIsError,
       action: filePath == null
           ? null
           : SnackBarAction(
@@ -88,7 +88,7 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
     if (!mounted) return;
     _showSnack(
       result?.summary ?? backup.message ?? 'Restore gagal.',
-      isError: result == null,
+      isError: backup.messageIsError,
     );
   }
 
@@ -214,7 +214,7 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
       result != null
           ? (backup.message ?? result.summary)
           : (backup.message ?? 'Import file backup gagal.'),
-      isError: result == null,
+      isError: backup.messageIsError,
     );
   }
 
@@ -393,13 +393,16 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
           if (auth.isLoggedIn)
             _buildProfileCard(context, auth, primary)
           else
-            _buildGuestCard(context, primary),
+            _buildGuestCard(context, auth, primary),
           const SizedBox(height: 24),
 
           const _SectionLabel('Backup Data'),
           const SizedBox(height: 10),
 
           _buildBackupCard(context, auth, backup, primary),
+
+          const SizedBox(height: 12),
+          _buildCloudStatusCard(context, auth, backup, primary),
 
           const SizedBox(height: 24),
           const _SectionLabel('Pengaturan Sinkronisasi'),
@@ -471,10 +474,12 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
                     child: Text(
                       'Backup Data membuat snapshot JSON per akun di Hive dan file '
                       '.json di folder dokumen aplikasi yang dapat dibagikan. '
-                      'Import memvalidasi versi & struktur file, lalu menggabungkan '
-                      'data berdasarkan id unik agar tidak menggandakan transaksi. '
-                      'Hive tetap menjadi sumber data utama dan aplikasi tetap '
-                      'bisa dipakai offline.',
+                      'Jika sinkronisasi cloud aktif, snapshot yang sama juga '
+                      'dikirim ke Supabase agar akun dapat dipulihkan di '
+                      'perangkat lain. Import memvalidasi versi & struktur file, '
+                      'lalu menggabungkan data berdasarkan id unik agar tidak '
+                      'menggandakan transaksi. Hive tetap menjadi sumber data '
+                      'utama dan aplikasi tetap bisa dipakai offline.',
                       style: TextStyle(
                         fontSize: 12,
                         height: 1.45,
@@ -542,7 +547,9 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Sesi aktif • backup terhubung ke akun ini',
+                    auth.isCloudMode
+                        ? 'Sesi cloud aktif • tersinkron antarperangkat'
+                        : 'Sesi aktif • backup tersimpan di perangkat ini',
                     style: TextStyle(
                       fontSize: 11.5,
                       color: primary,
@@ -563,7 +570,11 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
     );
   }
 
-  Widget _buildGuestCard(BuildContext context, Color primary) {
+  Widget _buildGuestCard(
+    BuildContext context,
+    AuthProvider auth,
+    Color primary,
+  ) {
     return Card(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       child: Padding(
@@ -575,19 +586,29 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
               children: [
                 _iconCircle(Icons.person_outline_rounded, primary),
                 const SizedBox(width: 12),
-                const Expanded(
+                Expanded(
                   child: Text(
-                    'Mode lokal aktif',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    auth.isCloudMode ? 'Mode tamu' : 'Mode lokal aktif',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 12),
             Text(
-              'Kamu tetap bisa mencatat keuangan tanpa akun. Backup Data tetap '
-              'dapat membuat file JSON; masuk atau daftar untuk snapshot akun, '
-              'backup otomatis, dan auto-restore.',
+              auth.isCloudMode
+                  ? 'Kamu tetap bisa mencatat keuangan tanpa akun. Masuk atau '
+                        'daftar ke akun cloud agar backup otomatis dan snapshot '
+                        'akun tersinkron di perangkat lain.'
+                  : auth.isCloudConfigured
+                  ? 'Cloud dikonfigurasi tetapi belum siap, jadi akun lokal tetap '
+                        'dipakai. Kamu masih bisa membuat file JSON tanpa akun.'
+                  : 'Kamu tetap bisa mencatat keuangan tanpa akun. Backup Data '
+                        'tetap dapat membuat file JSON; masuk atau daftar untuk '
+                        'snapshot akun, backup otomatis, dan auto-restore.',
               style: TextStyle(
                 fontSize: 13,
                 height: 1.45,
@@ -635,10 +656,8 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
         ? 'Buat file JSON tanpa akun, atau masuk untuk snapshot akun.'
         : metadata == null
         ? 'Belum pernah backup untuk akun ini'
-        : DateFormat(
-            'd MMMM yyyy, HH:mm',
-            'id_ID',
-          ).format(metadata.lastBackupAt);
+        : '${DateFormat('d MMMM yyyy, HH:mm', 'id_ID').format(metadata.lastBackupAt)}'
+              '${backup.isCloudActive ? ' • Hive + cloud' : ''}';
 
     return Card(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -849,6 +868,108 @@ class _AccountBackupScreenState extends State<AccountBackupScreen> {
                 style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
               ),
             ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCloudStatusCard(
+    BuildContext context,
+    AuthProvider auth,
+    BackupProvider backup,
+    Color primary,
+  ) {
+    final sync = backup.syncStatus;
+    final theme = Theme.of(context);
+
+    if (!sync.cloudConfigured) {
+      return Card(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: ListTile(
+          leading: _iconCircle(Icons.cloud_off_rounded, Colors.grey.shade500),
+          title: const Text(
+            'Sinkron cloud belum dikonfigurasi',
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+          ),
+          subtitle: Text(
+            'Backup tetap aman di Hive dan file JSON. Ikuti README untuk '
+            'menghubungkan Supabase.',
+            style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+          ),
+        ),
+      );
+    }
+
+    final IconData icon;
+    final Color color;
+    final String title;
+    final String subtitle;
+
+    if (!sync.cloudReady) {
+      icon = Icons.cloud_off_rounded;
+      color = Colors.orange.shade700;
+      title = 'Cloud belum siap';
+      subtitle =
+          sync.cloudError ??
+          'Aplikasi memakai akun lokal sampai koneksi cloud tersedia.';
+    } else if (!auth.isLoggedIn) {
+      icon = Icons.cloud_queue_rounded;
+      color = primary;
+      title = 'Cloud siap digunakan';
+      subtitle =
+          'Masuk atau daftar ke akun cloud untuk mengaktifkan sinkronisasi.';
+    } else {
+      icon = sync.hasCloudIssue
+          ? Icons.cloud_off_rounded
+          : Icons.cloud_done_rounded;
+      color = sync.hasCloudIssue ? Colors.orange.shade700 : primary;
+      title = sync.hasCloudIssue
+          ? 'Sinkron cloud tertunda'
+          : 'Sinkron cloud aktif';
+      subtitle = sync.hasCloudIssue
+          ? sync.cloudError!
+          : backup.lastBackupAt == null
+          ? 'Belum ada snapshot. Backup Data akan mengunggah ke cloud.'
+          : 'Snapshot terakhir '
+                '${DateFormat('d MMM yyyy, HH:mm', 'id_ID').format(backup.lastBackupAt!)} '
+                'tersedia untuk perangkat lain yang memakai akun ini.';
+    }
+
+    return Card(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _iconCircle(icon, color),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    subtitle,
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.4,
+                      color: sync.hasCloudIssue
+                          ? theme.colorScheme.error
+                          : Colors.grey.shade600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ],
         ),
       ),

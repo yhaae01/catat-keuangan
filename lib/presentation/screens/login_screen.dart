@@ -157,7 +157,8 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final primary = theme.colorScheme.primary;
-    final errorMessage = context.watch<AuthProvider>().errorMessage;
+    final auth = context.watch<AuthProvider>();
+    final errorMessage = auth.errorMessage;
 
     return Scaffold(
       appBar: AppBar(title: Text(_isRegister ? 'Buat Akun' : 'Masuk')),
@@ -201,7 +202,13 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    _isRegister
+                    auth.isCloudMode
+                        ? _isRegister
+                              ? 'Buat akun cloud agar transaksi, kategori, dan tema '
+                                    'tersinkron di perangkat lain.'
+                              : 'Masuk ke akun cloud untuk memulihkan backup dan '
+                                    'melanjutkan sinkronisasi.'
+                        : _isRegister
                         ? 'Buat akun untuk menyimpan backup transaksi, kategori, dan tema.'
                         : 'Masuk untuk memulihkan dan mencadangkan data keuanganmu.',
                     textAlign: TextAlign.center,
@@ -211,7 +218,52 @@ class _LoginScreenState extends State<LoginScreen> {
                       height: 1.4,
                     ),
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 14),
+                  Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: primary.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: primary.withValues(alpha: 0.22),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            auth.isCloudMode
+                                ? Icons.cloud_done_rounded
+                                : auth.isCloudConfigured
+                                ? Icons.cloud_off_rounded
+                                : Icons.phone_android_rounded,
+                            size: 15,
+                            color: primary,
+                          ),
+                          const SizedBox(width: 7),
+                          Flexible(
+                            child: Text(
+                              auth.isCloudMode
+                                  ? 'Akun cloud • sinkron antarperangkat'
+                                  : auth.isCloudConfigured
+                                  ? 'Cloud belum siap • akun lokal'
+                                  : 'Akun lokal di perangkat ini',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: primary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
 
                   Card(
                     shape: RoundedRectangleBorder(
@@ -359,9 +411,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                         ),
                                       )
                                     : Text(
-                                        _isRegister
-                                            ? 'Daftar & Masuk'
-                                            : 'Masuk',
+                                        _isRegister ? 'Daftar' : 'Masuk',
                                         style: const TextStyle(
                                           fontWeight: FontWeight.bold,
                                           fontSize: 15,
@@ -422,7 +472,10 @@ class _LoginScreenState extends State<LoginScreen> {
                       const SizedBox(width: 6),
                       Flexible(
                         child: Text(
-                          'Data tetap tersimpan lokal di perangkat ini.',
+                          auth.isCloudMode
+                              ? 'Data tetap tersimpan di Hive; snapshot akun '
+                                    'disinkronkan ke cloud saat online.'
+                              : 'Data tetap tersimpan lokal di perangkat ini.',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 11.5,

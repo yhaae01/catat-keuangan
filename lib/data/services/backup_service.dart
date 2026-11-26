@@ -8,6 +8,8 @@ import '../datasources/hive_service.dart';
 import '../models/backup_payload.dart';
 import '../models/transaction_type.dart';
 import 'backup_store.dart';
+import 'cloud_backup_store.dart';
+import 'supabase_runtime.dart';
 
 /// Ringkasan hasil restore/import untuk ditampilkan ke pengguna.
 class RestoreResult {
@@ -96,9 +98,21 @@ class BackupService {
     BackupStore? store,
     Future<Directory> Function()? exportDirectoryProvider,
   }) : _hiveService = hiveService ?? HiveService(),
-       _store = store ?? HiveBackupStore(hiveService: hiveService),
+       _store =
+           store ??
+           SyncedBackupStore(
+             local: HiveBackupStore(hiveService: hiveService),
+             cloud: SupabaseRuntime.isReady ? SupabaseBackupStore() : null,
+           ),
        _exportDirectoryProvider =
            exportDirectoryProvider ?? getApplicationDocumentsDirectory;
+
+  /// Status sinkronisasi cloud terakhir untuk UI.
+  BackupSyncStatus get syncStatus {
+    final store = _store;
+    if (store is SyncedBackupStore) return store.status;
+    return const BackupSyncStatus.localOnly();
+  }
 
   Future<BackupMetadata?> metadata(String userId) {
     return _store.readMetadata(userId);
@@ -318,6 +332,10 @@ class BackupService {
 
     final payload = await _store.readPayload(normalizedUserId);
     if (payload == null) {
+      final sync = syncStatus;
+      if (sync.cloudSignedIn && sync.hasCloudIssue) {
+        throw BackupException(sync.cloudError!);
+      }
       throw const BackupException(
         'Belum ada backup untuk akun ini. Jalankan Backup Data terlebih dahulu.',
       );

@@ -15,6 +15,33 @@ class BackupException implements Exception {
   String toString() => message;
 }
 
+/// Status sinkronisasi cloud untuk ditampilkan ke pengguna.
+class BackupSyncStatus {
+  final bool cloudConfigured;
+  final bool cloudReady;
+  final bool cloudSignedIn;
+  final DateTime? lastCloudSyncAt;
+  final String? cloudError;
+
+  const BackupSyncStatus({
+    required this.cloudConfigured,
+    required this.cloudReady,
+    required this.cloudSignedIn,
+    this.lastCloudSyncAt,
+    this.cloudError,
+  });
+
+  const BackupSyncStatus.localOnly()
+    : cloudConfigured = false,
+      cloudReady = false,
+      cloudSignedIn = false,
+      lastCloudSyncAt = null,
+      cloudError = null;
+
+  bool get isCloudActive => cloudConfigured && cloudReady && cloudSignedIn;
+  bool get hasCloudIssue => cloudError != null && cloudError!.isNotEmpty;
+}
+
 /// Kontrak penyimpanan backup per akun.
 ///
 /// Implementasi default memakai Hive lokal. Untuk backup cloud, cukup buat

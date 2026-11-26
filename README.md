@@ -1,6 +1,6 @@
 # Catat Keuangan
 
-Aplikasi pencatatan pemasukan dan pengeluaran berbasis Flutter. Transaksi dapat dicatat manual atau dibuat dari foto struk menggunakan OCR. Seluruh data utama disimpan lokal dengan Hive, sehingga aplikasi tetap cepat dan dapat dipakai tanpa internet.
+Aplikasi pencatatan pemasukan dan pengeluaran berbasis Flutter. Transaksi dapat dicatat manual atau dibuat dari foto struk menggunakan OCR. Seluruh data utama disimpan lokal dengan Hive, sehingga aplikasi tetap cepat dan dapat dipakai tanpa internet. Sinkronisasi cloud bersifat opsional: dengan Supabase, akun dan snapshot backup yang sama dapat dipulihkan di perangkat lain.
 
 ## Fitur Utama
 
@@ -36,13 +36,17 @@ Aplikasi pencatatan pemasukan dan pengeluaran berbasis Flutter. Transaksi dapat 
 
 ### Akun, login, dan sesi
 - Register, login, dan logout dari halaman **Akun & Backup**.
-- Kata sandi disimpan sebagai hash SHA-256 bersalt dan berulang; kata sandi asli tidak pernah disimpan.
-- Sesi aktif disimpan di `auth_box`, sehingga pengguna yang sudah login tidak perlu masuk ulang ketika aplikasi dibuka kembali.
-- Aplikasi tetap dapat digunakan tanpa akun (mode lokal/offline). Login diperlukan untuk snapshot akun, backup otomatis, dan auto-restore.
+- Jika Supabase dikonfigurasi, akun memakai **Supabase Auth** dengan email + kata sandi sehingga identitas akun sama di semua perangkat. Tanpa kredensial cloud, aplikasi memakai akun Hive lokal.
+- Pada mode lokal, kata sandi disimpan sebagai hash SHA-256 bersalt dan berulang; kata sandi asli tidak pernah disimpan. Pada mode cloud, verifikasi kata sandi ditangani Supabase dan aplikasi tidak menyimpan kata sandi cloud.
+- Sesi cloud dipulihkan oleh SDK Supabase dari penyimpanan perangkat. Sesi lokal disimpan di `auth_box`, sehingga pengguna tidak perlu masuk ulang ketika aplikasi dibuka kembali.
+- Aplikasi tetap dapat digunakan tanpa akun (mode lokal/offline). Login diperlukan untuk snapshot akun, backup otomatis, auto-restore, dan sinkronisasi antarperangkat.
+- Jika cloud sudah dikonfigurasi, akun lokal lama tidak otomatis menjadi akun cloud. Data lokal tetap ada; buat akun cloud lalu jalankan **Backup Data** untuk mengunggahnya. Lihat bagian migrasi di bawah.
 
 ### Backup, restore, dan auto-restore
 - **Backup Data** membuat snapshot JSON akun di Hive sekaligus file `.json` di folder dokumen aplikasi. File dapat dibagikan melalui share sheet.
-- Tanpa login, **Backup Data** tetap membuat file JSON, tetapi tidak menyimpan snapshot akun.
+- Jika sinkronisasi cloud aktif, snapshot yang sama juga di-*upsert* ke tabel Supabase `backups` milik akun tersebut. Backup lokal tetap ditulis lebih dulu, sehingga kegagalan jaringan tidak menghilangkan backup di perangkat.
+- Tanpa login, **Backup Data** tetap membuat file JSON, tetapi tidak menyimpan snapshot akun atau mengunggah ke cloud.
+- Saat membaca snapshot, aplikasi memilih data dengan `exportedAt` terbaru antara Hive dan cloud. Snapshot cloud yang lebih baru otomatis di-cache ke Hive; snapshot lokal yang lebih baru diunggah ke cloud agar perangkat lain mendapat versi terbaru.
 - **Restore Data** menyediakan dua sumber:
   - **Snapshot akun** yang tersimpan di Hive untuk `user.id` yang sedang login.
   - **File JSON** yang dipilih melalui file picker.
@@ -50,14 +54,16 @@ Aplikasi pencatatan pemasukan dan pengeluaran berbasis Flutter. Transaksi dapat 
   - **Gabungkan**: menambahkan data backup, mempertahankan data lokal yang tidak ada di backup.
   - **Timpa**: mengosongkan transaksi dan kategori lokal lebih dahulu, setelah dialog konfirmasi.
 - Duplikasi dicegah berdasarkan `id` unik transaksi dan kategori. Kategori dengan nama + tipe yang sama juga tidak digandakan, dan transaksi yang merujuk kategori tersebut diarahkan ke `id` kategori lokal.
-- Backup otomatis berjalan 2 detik setelah transaksi, kategori, atau tema berubah selama pengguna login dan fitur diaktifkan.
+- Backup otomatis berjalan 2 detik setelah transaksi, kategori, atau tema berubah selama pengguna login dan fitur diaktifkan. Pada mode cloud, hasil backup otomatis juga diunggah ke Supabase.
+- Login dengan akun cloud di perangkat baru akan memeriksa snapshot cloud. Jika data lokal masih kosong dan auto-restore aktif, snapshot cloud langsung dipulihkan dengan mode gabung.
 - Auto-restore saat login:
   - Data lokal kosong: snapshot akun dipulihkan secara aman dengan mode gabung.
   - Data lokal sudah terisi dan auto-restore aktif: data digabungkan tanpa menghapus data lokal.
   - Data lokal sudah terisi dan auto-restore nonaktif: aplikasi meminta konfirmasi.
   - Auto-restore tidak pernah melakukan **Timpa**; mode tersebut hanya tersedia lewat aksi manual dengan konfirmasi.
 - Saat aplikasi dibuka dengan sesi aktif, Hive masih kosong, dan auto-restore aktif, snapshot akun diperiksa dan dipulihkan otomatis sekali.
-- Halaman Akun & Backup menampilkan waktu backup terakhir, jumlah transaksi/kategori, ukuran snapshot, status sukses/gagal, serta tombol berbagi file backup terakhir.
+- Halaman Akun & Backup menampilkan waktu backup terakhir, jumlah transaksi/kategori, ukuran snapshot, status sukses/gagal, status sinkronisasi cloud, serta tombol berbagi file backup terakhir.
+- Jika cloud gagal dihubungi, aplikasi menampilkan peringatan, tetap memakai snapshot Hive, dan mencoba lagi pada backup/restore berikutnya.
 
 #### Format file backup JSON
 ```json
@@ -98,7 +104,8 @@ Catatan:
 - `userId` hanya ditulis jika backup dibuat saat login.
 - Import memvalidasi versi, struktur JSON, daftar transaksi/kategori, dan ukuran file (maksimal 25 MB) sebelum menulis apa pun ke Hive.
 - File backup berisi data keuangan dan preferensi dalam teks biasa (tidak dienkripsi). Simpan atau bagikan file hanya ke tempat yang aman.
-- Akun dan snapshot bersifat **local-first** dan belum tersinkron ke cloud. Untuk memindahkan data ke perangkat lain, gunakan **Backup Data** lalu **Bagikan**, kemudian **Restore Data → File JSON** di perangkat tujuan.
+- Akun dan snapshot bersifat **local-first**. Tanpa konfigurasi Supabase, pindahkan data dengan **Backup Data → Bagikan** lalu **Restore Data → File JSON**. Dengan Supabase, snapshot akun juga tersinkron otomatis dan dapat dipulihkan di perangkat lain setelah login memakai akun cloud yang sama.
+- Snapshot cloud juga tidak dienkripsi di database. Perlindungan utamanya adalah Supabase Auth + RLS (`auth.uid() = user_id`), jadi jangan memakai kunci `service_role` di aplikasi.
 
 ## Teknologi dan Package Utama
 
@@ -110,8 +117,9 @@ Catatan:
 - **csv** dan **pdf** — ekspor laporan.
 - **path_provider** — folder dokumen aplikasi untuk file CSV, PDF, dan backup JSON.
 - **file_picker** — memilih file backup JSON saat import.
+- **supabase_flutter** — Supabase Auth, sesi cloud, dan penyimpanan snapshot JSONB (opsional).
 - **share_plus** — membagikan file backup melalui share sheet.
-- **crypto** — hashing kata sandi bersalt.
+- **crypto** — hashing kata sandi bersalt untuk mode lokal.
 - **uuid** — ID unik transaksi, kategori, dan akun.
 - **flutter_native_splash** — splash screen native.
 - **flutter_launcher_icons** — ikon aplikasi Android/iOS.
@@ -123,8 +131,11 @@ catat_keuangan/
 ├─ android/                  # Konfigurasi Android, R8/ProGuard, ikon & splash
 ├─ ios/                      # Konfigurasi iOS
 ├─ assets/images/            # app_icon.png & app_icon_transparent.png
+├─ supabase/migrations/      # SQL tabel backups + policy RLS
 ├─ lib/
 │  ├─ core/
+│  │  ├─ config/
+│  │  │  └─ cloud_config.dart        # URL/key Supabase dari --dart-define
 │  │  ├─ constants/
 │  │  │  └─ hive_constants.dart      # Nama box, type ID, dan key settings
 │  │  └─ utils/
@@ -144,9 +155,11 @@ catat_keuangan/
 │  │  │  ├─ transaction_type.dart
 │  │  │  └─ ...
 │  │  └─ services/
-│  │     ├─ auth_service.dart        # Register, login, logout, sesi
+│  │     ├─ auth_service.dart        # Auth cloud Supabase / fallback lokal
 │  │     ├─ backup_service.dart      # Snapshot, export file, import, restore
-│  │     ├─ backup_store.dart        # Kontrak store + implementasi Hive
+│  │     ├─ backup_store.dart        # Kontrak store, metadata, status sync
+│  │     ├─ cloud_backup_store.dart  # Store Supabase + sinkronisasi Hive/cloud
+│  │     ├─ supabase_runtime.dart    # Inisialisasi cloud dengan fallback lokal
 │  │     └─ receipt_scanner_service.dart
 │  ├─ logic/providers/
 │  │  ├─ auth_provider.dart
@@ -165,7 +178,7 @@ catat_keuangan/
 │  │     ├─ balance_card.dart
 │  │     ├─ transaction_form_sheet.dart
 │  │     └─ transaction_item.dart
-│  ├─ main.dart                    # Inisialisasi Hive & Provider
+│  ├─ main.dart                    # Inisialisasi Hive, Supabase & Provider
 │  ├─ settings_screen.dart         # Pengaturan tema, ekspor, akun & backup
 │  └─ theme_provider.dart
 └─ test/                          # Unit dan widget test
@@ -178,7 +191,7 @@ catat_keuangan/
 | `transactions_box` | Semua transaksi (`TransactionModel`). |
 | `categories_box` | Kategori pemasukan/pengeluaran (`CategoryModel`). |
 | `settings_box` | Mode gelap, warna aksen, preferensi auto backup/auto restore. |
-| `auth_box` | Data akun (`users`) dan sesi aktif (`session_user_id`). |
+| `auth_box` | Data akun lokal (`users`) dan sesi lokal (`session_user_id`). Profil akun cloud di-cache di sini; sesi cloud disimpan oleh SDK Supabase. |
 | `backups_box` | Snapshot JSON dan metadata backup per `userId`. |
 
 ## Menjalankan Aplikasi
@@ -195,11 +208,92 @@ flutter pub get
 flutter run
 ```
 
+Tanpa kredensial cloud, aplikasi langsung berjalan dalam mode lokal. Untuk sinkronisasi antarperangkat, ikuti bagian Supabase berikut.
+
+## Sinkronisasi Cloud (Supabase)
+
+Sinkronisasi cloud bersifat **opsional**. Tanpa `SUPABASE_URL` dan `SUPABASE_ANON_KEY`, aplikasi tetap berjalan sepenuhnya lokal dan semua fitur backup file/Hive tetap tersedia.
+
+### 1. Buat project Supabase
+1. Buat project di [supabase.com](https://supabase.com).
+2. Buka **Authentication → Providers → Email** dan pastikan provider email aktif.
+3. **Confirm email** boleh aktif atau nonaktif. Jika aktif, pengguna harus mengonfirmasi email sebelum bisa masuk; aplikasi akan menampilkan pesan untuk mengecek email setelah daftar.
+
+### 2. Buat tabel backup dan policy RLS
+Buka **SQL Editor**, lalu jalankan isi file [`supabase/migrations/20261126000000_create_backups.sql`](supabase/migrations/20261126000000_create_backups.sql). Inti skemanya:
+
+```sql
+create table if not exists public.backups (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  payload jsonb not null,
+  updated_at timestamptz not null default now(),
+  transaction_count integer not null default 0,
+  category_count integer not null default 0,
+  size_bytes integer not null default 0,
+  schema_version integer not null default 2
+);
+
+alter table public.backups enable row level security;
+revoke all on table public.backups from anon, authenticated;
+grant select, insert, update, delete on table public.backups to authenticated;
+
+drop policy if exists "backups_owner_all" on public.backups;
+create policy "backups_owner_all"
+  on public.backups for all to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+```
+
+Dengan policy ini, pengguna hanya bisa membaca dan menulis baris miliknya sendiri. Kunci anon/publishable di aplikasi tidak dapat mengakses backup pengguna lain.
+
+### 3. Ambil URL dan kunci
+Buka **Project Settings → API** (atau **API Keys**):
+- **Project URL** → `SUPABASE_URL`
+- **Publishable key** / legacy **anon key** → `SUPABASE_ANON_KEY`
+
+Jangan pernah memakai `service_role` / secret key di aplikasi Flutter. Kunci tersebut melewati RLS.
+
+### 4. Jalankan atau build dengan kredensial
+```bash
+flutter run \
+  --dart-define=SUPABASE_URL=https://PROJECT-ANDA.supabase.co \
+  --dart-define=SUPABASE_ANON_KEY=PASTE_PUBLISHABLE_KEY_DI_SINI
+```
+
+Untuk build release, sertakan `--dart-define` yang sama:
+
+```bash
+flutter build apk --release \
+  --dart-define=SUPABASE_URL=https://PROJECT-ANDA.supabase.co \
+  --dart-define=SUPABASE_ANON_KEY=PASTE_PUBLISHABLE_KEY_DI_SINI
+```
+
+`SUPABASE_PUBLISHABLE_KEY` juga diterima sebagai nama variabel alternatif. Gunakan `--dart-define=CLOUD_SYNC_DISABLED=true` untuk memaksa mode lokal meskipun kredensial ikut terbawa.
+
+### 5. Cara kerja sinkronisasi
+1. Daftar/masuk akun cloud di perangkat pertama, lalu tekan **Backup Data**. Snapshot tersimpan di Hive, file JSON dibuat, dan snapshot di-*upsert* ke `backups`.
+2. Di perangkat kedua, masuk dengan email + kata sandi yang sama. Aplikasi memeriksa snapshot cloud; jika Hive masih kosong dan auto-restore aktif, snapshot dipulihkan otomatis dengan mode gabung.
+3. Perubahan transaksi/kategori/tema memicu backup otomatis 2 detik kemudian dan ikut diunggah ke cloud.
+4. Saat restore, snapshot dengan `exportedAt` terbaru yang dipakai. Snapshot cloud yang lebih baru di-cache ke Hive; snapshot lokal yang lebih baru diunggah ke cloud.
+5. Bila cloud offline, backup lokal tetap berhasil, status cloud menunjukkan error, dan sinkronisasi dicoba lagi pada backup/restore berikutnya.
+
+### Migrasi dari akun lokal
+Akun lokal lama tidak otomatis menjadi akun Supabase. Data transaksi/kategori tetap ada di Hive.
+1. Setelah cloud dikonfigurasi, aplikasi akan menampilkan mode tamu karena sesi cloud belum ada. Data lokal tetap terlihat.
+2. Daftar/masuk ke akun cloud, lalu tekan **Backup Data** untuk mengunggah data lokal ke akun cloud tersebut.
+3. Jika ingin memakai file JSON lama yang berisi `userId` akun lokal, logout dulu, import file saat mode tamu, lalu masuk ke akun cloud dan backup ulang. Import file milik akun lain saat login akan ditolak.
+
+### Troubleshooting cepat
+- **“Tabel backup cloud belum dibuat”** — jalankan migration SQL di atas.
+- **“Email belum dikonfirmasi”** — buka tautan konfirmasi dari Supabase, atau nonaktifkan Confirm email di dashboard untuk pengujian.
+- **Cloud tidak terhubung** — periksa URL/kunci, koneksi internet, dan pastikan bukan kunci `service_role`.
+- **Ingin kembali ke mode lokal** — jalankan tanpa `--dart-define` atau tambahkan `--dart-define=CLOUD_SYNC_DISABLED=true`.
+
 Izin yang digunakan pada Android:
 - `CAMERA` untuk memindai struk.
 - `READ_MEDIA_IMAGES` / `READ_EXTERNAL_STORAGE` untuk memilih gambar dari galeri.
 
-Jika pertama kali membuka halaman backup, aplikasi memakai file picker native dan share sheet; tidak ada konfigurasi API tambahan.
+File picker native dan share sheet tidak memerlukan konfigurasi API. Sinkronisasi cloud memerlukan setup Supabase seperti dijelaskan pada bagian sebelumnya.
 
 ## Ikon, Splash, dan R8/ProGuard
 
@@ -293,8 +387,10 @@ flutter build apk --release --split-per-abi
 
 ## Catatan Keamanan dan Batasan
 
-- Akun, sesi, dan snapshot backup disimpan lokal di Hive; belum ada sinkronisasi cloud.
-- Kata sandi di-hash, tetapi file backup JSON tidak dienkripsi. Perlakukan file backup seperti data keuangan sensitif.
+- Data utama tetap disimpan lokal di Hive. Snapshot cloud hanya aktif jika Supabase dikonfigurasi dan pengguna login ke akun cloud.
+- Pada mode lokal, kata sandi di-hash. Pada mode cloud, Supabase menangani autentikasi dan aplikasi tidak menyimpan kata sandi cloud. File backup JSON dan payload cloud tidak dienkripsi; perlakukan keduanya seperti data keuangan sensitif.
+- Akses tabel cloud dibatasi RLS `auth.uid() = user_id`. Jangan memakai kunci `service_role` di aplikasi.
+- Sinkronisasi memakai timestamp `exportedAt`/`updated_at`; perangkat yang backup terakhir dianggap versi terbaru. Auto-restore tetap memakai mode gabung sehingga tidak menghapus data lokal secara diam-diam.
 - Logout tidak menghapus data transaksi, kategori, maupun snapshot akun.
 - Restore **Timpa** menghapus transaksi dan kategori lokal terlebih dahulu dan hanya berjalan setelah konfirmasi.
 - Import file milik akun lain ditolak saat sedang login. Logout terlebih dahulu jika memang ingin memulihkannya sebagai data lokal.

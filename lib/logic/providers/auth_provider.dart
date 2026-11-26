@@ -23,6 +23,8 @@ class AuthProvider extends ChangeNotifier {
   bool get isLoggedIn => _currentUser != null;
   bool get isBusy => _isBusy;
   String? get errorMessage => _errorMessage;
+  bool get isCloudMode => _authService.isCloudMode;
+  bool get isCloudConfigured => _authService.isCloudConfigured;
 
   Future<bool> login({required String email, required String password}) async {
     if (_isBusy) return false;

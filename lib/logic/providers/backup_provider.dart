@@ -68,6 +68,9 @@ class BackupProvider extends ChangeNotifier {
   bool get messageIsError => _messageIsError;
   bool get autoBackupEnabled => _autoBackupEnabled;
   bool get autoRestoreOnLogin => _autoRestoreOnLogin;
+  BackupSyncStatus get syncStatus => _backupService.syncStatus;
+  bool get isCloudActive => syncStatus.isCloudActive;
+  String? get cloudError => syncStatus.cloudError;
 
   /// Memuat ulang metadata backup untuk akun yang sedang login.
   Future<void> refreshMetadata() async {
@@ -113,11 +116,13 @@ class BackupProvider extends ChangeNotifier {
       final destination = user == null
           ? 'File backup berhasil dibuat'
           : 'Backup akun dan file JSON berhasil dibuat';
+      final message =
+          '$destination: ${result.fileName} '
+          '(${result.transactionCount} transaksi, '
+          '${result.categoryCount} kategori).';
       _setMessage(
-        '$destination: ${result.fileName} '
-        '(${result.transactionCount} transaksi, '
-        '${result.categoryCount} kategori).',
-        isError: false,
+        _withCloudWarning(message),
+        isError: syncStatus.hasCloudIssue,
       );
       return true;
     } on BackupException catch (error) {
@@ -159,7 +164,7 @@ class BackupProvider extends ChangeNotifier {
       _refreshLocalState();
       _loadSettings();
       await refreshMetadata();
-      _setMessage(result.summary, isError: false);
+      _setMessage(_withCloudWarning(result.summary), isError: false);
       return result;
     } on BackupException catch (error) {
       _setMessage(error.message, isError: true);
@@ -246,6 +251,15 @@ class BackupProvider extends ChangeNotifier {
       if (metadata == null) {
         _lastBackup = null;
         _safeNotify();
+
+        final sync = syncStatus;
+        if (sync.isCloudActive && sync.hasCloudIssue) {
+          _setMessage(
+            'Backup cloud belum dapat diperiksa. ${sync.cloudError}',
+            isError: true,
+          );
+          return AutoRestoreStatus.failed;
+        }
         return AutoRestoreStatus.noBackup;
       }
 
@@ -328,9 +342,11 @@ class BackupProvider extends ChangeNotifier {
 
       _lastBackup = metadata;
       _setMessage(
-        'Backup otomatis berhasil: ${metadata.transactionCount} transaksi, '
-        '${metadata.categoryCount} kategori tersimpan.',
-        isError: false,
+        _withCloudWarning(
+          'Backup otomatis berhasil: ${metadata.transactionCount} transaksi, '
+          '${metadata.categoryCount} kategori tersimpan.',
+        ),
+        isError: syncStatus.hasCloudIssue,
       );
       return true;
     } on BackupException catch (error) {
@@ -413,6 +429,12 @@ class BackupProvider extends ChangeNotifier {
     } catch (_) {
       // Preferensi tetap aktif di sesi ini meskipun penulisan gagal.
     }
+  }
+
+  String _withCloudWarning(String message) {
+    final error = syncStatus.cloudError;
+    if (error == null || error.isEmpty) return message;
+    return '$message Sinkron cloud tertunda: $error';
   }
 
   void _setMessage(String value, {required bool isError}) {

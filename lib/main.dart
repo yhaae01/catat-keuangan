@@ -4,6 +4,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:provider/provider.dart';
 
 import 'data/datasources/hive_service.dart';
+import 'data/services/supabase_runtime.dart';
 import 'logic/providers/auth_provider.dart';
 import 'logic/providers/backup_provider.dart';
 import 'logic/providers/category_provider.dart';
@@ -19,6 +20,10 @@ void main() async {
 
   // Inisialisasi Hive, mendaftarkan Adapter, dan membuka Boxes
   await HiveService().init();
+
+  // Sinkronisasi cloud bersifat opsional. Tanpa kredensial Supabase,
+  // aplikasi tetap memakai akun dan backup Hive lokal.
+  await SupabaseRuntime.initialize();
 
   runApp(const MyApp());
 }
