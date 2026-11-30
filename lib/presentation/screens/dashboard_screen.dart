@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/utils/currency_helper.dart';
 import '../../data/models/transaction_model.dart';
+import '../../data/services/auto_record_coordinator.dart';
+import '../../data/services/auto_record_notification_service.dart';
 import '../../logic/providers/auth_provider.dart';
 import '../../logic/providers/backup_provider.dart';
 import '../../logic/providers/category_provider.dart';
@@ -23,9 +26,59 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
+  StreamSubscription<AutoRecordEvent>? _autoRecordSubscription;
+
   @override
   void initState() {
     super.initState();
+
+    // Dengarkan event pencatatan transaksi otomatis untuk banner in-app + Undo
+    _autoRecordSubscription =
+        AutoRecordNotificationService().eventStream.listen((event) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          content: Row(
+            children: [
+              const Icon(Icons.bolt_rounded, color: Colors.amber, size: 22),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  event.message,
+                  style: const TextStyle(fontSize: 13),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+          action: SnackBarAction(
+            label: 'Batal',
+            textColor: Colors.amberAccent,
+            onPressed: () async {
+              final success = await AutoRecordCoordinator().undoTransaction(
+                event.transaction.id,
+              );
+              if (mounted && success) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    behavior: SnackBarBehavior.floating,
+                    content: Text('Pencatatan otomatis telah dibatalkan'),
+                    duration: Duration(seconds: 2),
+                  ),
+                );
+              }
+            },
+          ),
+          duration: const Duration(seconds: 5),
+        ),
+      );
+    });
+
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
 
@@ -42,6 +95,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
       );
     });
+  }
+
+  @override
+  void dispose() {
+    _autoRecordSubscription?.cancel();
+    super.dispose();
   }
 
   /// Membuka halaman AddTransactionScreen (full-page form)

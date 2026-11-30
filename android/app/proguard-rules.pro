@@ -10,3 +10,15 @@
 -keep class com.google.mlkit.** { *; }
 -keep interface com.google.mlkit.** { *; }
 -dontwarn com.google.mlkit.**
+
+# Notification Listener Service
+-keep class notification.listener.service.** { *; }
+-dontwarn notification.listener.service.**
+
+# Photo Manager
+-keep class com.fluttercandies.photo_manager.** { *; }
+-dontwarn com.fluttercandies.photo_manager.**
+
+# Flutter Local Notifications
+-keep class com.dexterous.flutterlocalnotifications.** { *; }
+-dontwarn com.dexterous.flutterlocalnotifications.**

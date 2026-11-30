@@ -19,4 +19,11 @@ class SettingsKeys {
   static const String themeColor = 'theme_color';
   static const String autoBackupEnabled = 'auto_backup_enabled';
   static const String autoRestoreOnLogin = 'auto_restore_on_login';
+
+  // Auto-Record Keys
+  static const String autoRecordNotificationsEnabled = 'auto_record_notifications_enabled';
+  static const String autoRecordReceiptWatcherEnabled = 'auto_record_receipt_watcher_enabled';
+  static const String autoRecordEnabledPackages = 'auto_record_enabled_packages';
+  static const String autoRecordDedupEntries = 'auto_record_dedup_entries';
+  static const String autoRecordRecentLogs = 'auto_record_recent_logs';
 }

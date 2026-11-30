@@ -22,6 +22,26 @@ Aplikasi pencatatan pemasukan dan pengeluaran berbasis Flutter. Transaksi dapat 
 - Kategori dicocokkan secara otomatis; pengguna dapat membuat kategori baru jika diperlukan.
 - Perpindahan mode atau penghapusan item yang masih berisi data meminta konfirmasi terlebih dahulu.
 
+### Pencatatan otomatis (E-Wallet, Bank & Struk)
+- **Deteksi Notifikasi Android**: membaca secara realtime notifikasi transaksi berhasil dari 12 bank dan e-wallet besar di Indonesia:
+  - *E-Wallet*: DANA, GoPay / Gojek, OVO, ShopeePay, LinkAja.
+  - *Bank*: BCA Mobile / myBCA, Livin' by Mandiri, BRImo (BRI), BNI Mobile Banking, BSI Mobile, SeaBank, Bank Jago.
+- **Smart Regex & Filter Promo**:
+  - Filter cerdas otomatis menyaring dan mengabaikan notifikasi iklan, promo cashback, voucher, atau ajakan promo.
+  - Mendeteksi tipe **Pengeluaran** (pembayaran, debit, QRIS, transfer ke) vs. **Pemasukan** (transfer masuk, dana masuk, top up, kredit).
+  - Ekstraksi nominal Rupiah (`Rp ...`), nama merchant/rekanan tujuan, dan pencocokan kategori otomatis.
+- **Pemantau Screenshot & Unduhan Struk**:
+  - Memantau gambar baru yang masuk ke folder **Screenshots** dan **Download**.
+  - Menjalankan OCR Google ML Kit secara otomatis pada struk baru.
+  - Memverifikasi indikator struk/bukti transfer valid dan mengabaikan gambar non-struk (chat, meme, foto pribadi).
+- **Anti-Duplikasi (Deduplication System)**:
+  - Menggunakan hashing signature berbasis nominal, tipe, pihak lawan, atau nomor referensi dengan jendela waktu 15 menit.
+  - Mencegah double-record ketika pengguna menerima push notifikasi sekaligus mengambil screenshot transfer yang sama.
+- **Konfirmasi & Undo Instan**:
+  - Menampilkan notifikasi lokal sistem dan banner in-app mengambang di Dashboard dengan tombol aksi **"Batal" (Undo)** untuk membatalkan pencatatan.
+- **Pengaturan & Izin**:
+  - Tersedia halaman **Catat Otomatis** di Pengaturan untuk mengatur toggle notifikasi/screenshot, status izin sistem, dan checklist bank yang aktif.
+
 ### Dashboard dan laporan
 - Ringkasan saldo, total pemasukan, dan total pengeluaran.
 - Filter periode: semua waktu, hari ini, minggu ini, bulan ini, atau rentang tanggal kustom.
@@ -110,16 +130,19 @@ Catatan:
 ## Teknologi dan Package Utama
 
 - **Flutter & Dart** — UI dan logika aplikasi.
-- **Provider** — state management (`ThemeProvider`, `AuthProvider`, `BackupProvider`, `CategoryProvider`, `TransactionProvider`).
-- **Hive / hive_flutter** — penyimpanan lokal untuk transaksi, kategori, pengaturan, akun, sesi, dan snapshot backup.
-- **Google ML Kit Text Recognition** + **image_picker** — pemindaian struk dari kamera/galeri.
+- **Provider** — state management (`ThemeProvider`, `AuthProvider`, `BackupProvider`, `CategoryProvider`, `TransactionProvider`, `AutoRecordProvider`).
+- **Hive / hive_flutter** — penyimpanan lokal untuk transaksi, kategori, pengaturan, akun, sesi, snapshot backup, dedup cache, dan riwayat auto-record.
+- **Google ML Kit Text Recognition** + **image_picker** — pemindaian struk dari kamera/galeri dan pemantau receipt watcher.
+- **notification_listener_service** — membaca notifikasi realtime dari aplikasi perbankan & e-wallet di Android.
+- **photo_manager** — pemantau galeri/media untuk folder Screenshots dan Download.
+- **flutter_local_notifications** — notifikasi konfirmasi lokal saat transaksi berhasil dicatat otomatis.
 - **intl** — format Rupiah, tanggal, dan nama bulan Indonesia.
 - **csv** dan **pdf** — ekspor laporan.
 - **path_provider** — folder dokumen aplikasi untuk file CSV, PDF, dan backup JSON.
 - **file_picker** — memilih file backup JSON saat import.
 - **supabase_flutter** — Supabase Auth, sesi cloud, dan penyimpanan snapshot JSONB (opsional).
 - **share_plus** — membagikan file backup melalui share sheet.
-- **crypto** — hashing kata sandi bersalt untuk mode lokal.
+- **crypto** — hashing kata sandi bersalt dan hash signature deduplikasi transaksi.
 - **uuid** — ID unik transaksi, kategori, dan akun.
 - **flutter_native_splash** — splash screen native.
 - **flutter_launcher_icons** — ikon aplikasi Android/iOS.
@@ -139,6 +162,7 @@ catat_keuangan/
 │  │  ├─ constants/
 │  │  │  └─ hive_constants.dart      # Nama box, type ID, dan key settings
 │  │  └─ utils/
+│  │     ├─ auto_transaction_parser.dart   # Parser pintar regex, promo, nominal & kategori
 │  │     ├─ currency_helper.dart
 │  │     ├─ icon_helper.dart
 │  │     ├─ password_hasher.dart
@@ -149,6 +173,7 @@ catat_keuangan/
 │  │  │  └─ hive_service.dart        # Inisialisasi Hive & akses box
 │  │  ├─ models/
 │  │  │  ├─ app_user.dart
+│  │  │  ├─ auto_record_models.dart  # SupportedBankEWallet, AutoParsedTransaction
 │  │  │  ├─ backup_payload.dart      # Payload, metadata, serialisasi JSON
 │  │  │  ├─ category_model.dart
 │  │  │  ├─ transaction_model.dart
@@ -156,13 +181,19 @@ catat_keuangan/
 │  │  │  └─ ...
 │  │  └─ services/
 │  │     ├─ auth_service.dart        # Auth cloud Supabase / fallback lokal
+│  │     ├─ auto_record_coordinator.dart          # Koordinator pencatatan, dedup & sync
+│  │     ├─ auto_record_notification_service.dart # Notifikasi lokal & in-app banner Undo
 │  │     ├─ backup_service.dart      # Snapshot, export file, import, restore
 │  │     ├─ backup_store.dart        # Kontrak store, metadata, status sync
 │  │     ├─ cloud_backup_store.dart  # Store Supabase + sinkronisasi Hive/cloud
+│  │     ├─ notification_transaction_service.dart # Listener notifikasi bank & e-wallet
+│  │     ├─ receipt_media_watcher_service.dart    # Pemantau folder Screenshot/Download
+│  │     ├─ receipt_scanner_service.dart
 │  │     ├─ supabase_runtime.dart    # Inisialisasi cloud dengan fallback lokal
-│  │     └─ receipt_scanner_service.dart
+│  │     └─ transaction_deduplication_service.dart # Pencegah duplikasi transaksi
 │  ├─ logic/providers/
 │  │  ├─ auth_provider.dart
+│  │  ├─ auto_record_provider.dart   # State pengaturan auto-record, checklist & izin
 │  │  ├─ backup_provider.dart
 │  │  ├─ category_provider.dart
 │  │  └─ transaction_provider.dart
@@ -171,6 +202,7 @@ catat_keuangan/
 │  │  │  ├─ splash_screen.dart
 │  │  │  ├─ dashboard_screen.dart
 │  │  │  ├─ add_transaction_screen.dart
+│  │  │  ├─ auto_record_settings_screen.dart # UI pengaturan Catat Otomatis
 │  │  │  ├─ category_screen.dart
 │  │  │  ├─ login_screen.dart
 │  │  │  └─ account_backup_screen.dart
@@ -179,7 +211,7 @@ catat_keuangan/
 │  │     ├─ transaction_form_sheet.dart
 │  │     └─ transaction_item.dart
 │  ├─ main.dart                    # Inisialisasi Hive, Supabase & Provider
-│  ├─ settings_screen.dart         # Pengaturan tema, ekspor, akun & backup
+│  ├─ settings_screen.dart         # Pengaturan tema, ekspor, auto-record, akun & backup
 │  └─ theme_provider.dart
 ├─ test/                          # Unit, widget, dan test integrasi Supabase
 ├─ integration_test/              # Test UI dua perangkat di emulator/perangkat
@@ -193,7 +225,7 @@ catat_keuangan/
 | --- | --- |
 | `transactions_box` | Semua transaksi (`TransactionModel`). |
 | `categories_box` | Kategori pemasukan/pengeluaran (`CategoryModel`). |
-| `settings_box` | Mode gelap, warna aksen, preferensi auto backup/auto restore. |
+| `settings_box` | Mode gelap, warna aksen, preferensi auto backup/auto restore, konfigurasi catat otomatis (toggle notifikasi, receipt watcher, checklist package bank/e-wallet), cache signature deduplikasi, dan riwayat deteksi. |
 | `auth_box` | Data akun lokal (`users`) dan sesi lokal (`session_user_id`). Profil akun cloud di-cache di sini; sesi cloud disimpan oleh SDK Supabase. |
 | `backups_box` | Snapshot JSON dan metadata backup per `userId`. |
 
@@ -329,8 +361,11 @@ Akun lokal lama tidak otomatis menjadi akun Supabase. Data transaksi/kategori te
 - **Ingin kembali ke mode lokal** — jalankan tanpa `--dart-define` atau tambahkan `--dart-define=CLOUD_SYNC_DISABLED=true`.
 
 Izin yang digunakan pada Android:
-- `CAMERA` untuk memindai struk.
-- `READ_MEDIA_IMAGES` / `READ_EXTERNAL_STORAGE` untuk memilih gambar dari galeri.
+- `BIND_NOTIFICATION_LISTENER_SERVICE` — izin akses notification listener untuk membaca notifikasi masuk dari aplikasi bank dan e-wallet.
+- `POST_NOTIFICATIONS` — menampilkan notifikasi konfirmasi pencatatan otomatis di Android 13 ke atas.
+- `READ_MEDIA_IMAGES` / `READ_EXTERNAL_STORAGE` — mengakses dan memantau gambar struk baru di folder Screenshots dan Download, serta memilih gambar dari galeri.
+- `CAMERA` — memindai struk fisik secara langsung menggunakan kamera.
+- `VIBRATE` & `RECEIVE_BOOT_COMPLETED` — mendukung pengiriman notifikasi lokal dan restart listener.
 
 File picker native dan share sheet tidak memerlukan konfigurasi API. Sinkronisasi cloud memerlukan setup Supabase seperti dijelaskan pada bagian sebelumnya.
 
@@ -387,7 +422,7 @@ release {
 }
 ```
 
-`android/app/proguard-rules.pro` berisi aturan keep untuk ML Kit dan `-dontwarn` untuk model bahasa OCR yang tidak dipakai (Chinese, Devanagari, Japanese, Korean). Jika hendak mengaktifkan code shrinking/resource shrinking secara eksplisit, tambahkan `isMinifyEnabled = true` dan `isShrinkResources = true` pada blok release, lalu uji ulang fitur OCR di perangkat.
+`android/app/proguard-rules.pro` berisi aturan keep untuk ML Kit Text Recognition, service notification listener (`notification.listener.service.**`), library media/galeri (`com.fluttercandies.photo_manager.**`), serta local notifications (`com.dexterous.flutterlocalnotifications.**`), beserta `-dontwarn` untuk model bahasa OCR yang tidak dipakai (Chinese, Devanagari, Japanese, Korean). Jika hendak mengaktifkan code shrinking/resource shrinking secara eksplisit, tambahkan `isMinifyEnabled = true` dan `isShrinkResources = true` pada blok release, lalu uji ulang fitur OCR dan pencatatan otomatis di perangkat.
 
 Build release saat ini menggunakan debug signing agar `flutter run --release` langsung bekerja. Untuk distribusi, ganti `signingConfig` dengan keystore release Anda.
 

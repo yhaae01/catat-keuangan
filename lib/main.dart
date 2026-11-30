@@ -4,8 +4,10 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:provider/provider.dart';
 
 import 'data/datasources/hive_service.dart';
+import 'data/services/auto_record_coordinator.dart';
 import 'data/services/supabase_runtime.dart';
 import 'logic/providers/auth_provider.dart';
+import 'logic/providers/auto_record_provider.dart';
 import 'logic/providers/backup_provider.dart';
 import 'logic/providers/category_provider.dart';
 import 'logic/providers/transaction_provider.dart';
@@ -51,6 +53,18 @@ class MyApp extends StatelessWidget {
             context.read<CategoryProvider>(),
             context.read<ThemeProvider>(),
           ),
+        ),
+        ChangeNotifierProvider(
+          lazy: false,
+          create: (context) {
+            final coordinator = AutoRecordCoordinator();
+            coordinator.initialize(
+              transactionProvider: context.read<TransactionProvider>(),
+              categoryProvider: context.read<CategoryProvider>(),
+              backupProvider: context.read<BackupProvider>(),
+            );
+            return AutoRecordProvider(coordinator: coordinator);
+          },
         ),
       ],
       child: Consumer<ThemeProvider>(

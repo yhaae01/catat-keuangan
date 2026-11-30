@@ -28,6 +28,9 @@ dependencies:
   file_picker: ^13.4.1
   share_plus: ^13.3.1
   supabase_flutter: ^2.18.3
+  notification_listener_service: ^1.0.0
+  photo_manager: ^3.12.0
+  flutter_local_notifications: ^23.0.4
 
 dev_dependencies:
   flutter_test:

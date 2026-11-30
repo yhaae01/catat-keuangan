@@ -5,6 +5,7 @@ import 'core/utils/report_export_service.dart';
 import 'logic/providers/auth_provider.dart';
 import 'logic/providers/transaction_provider.dart';
 import 'presentation/screens/account_backup_screen.dart';
+import 'presentation/screens/auto_record_settings_screen.dart';
 import 'theme_provider.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -239,6 +240,63 @@ class SettingsScreen extends StatelessWidget {
                   ),
                 ],
               ),
+            ),
+          ),
+          const SizedBox(height: 24),
+
+          // Section: Catat Otomatis
+          const Text(
+            'Otomasi',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.bold,
+              letterSpacing: 0.5,
+              color: Colors.grey,
+            ),
+          ),
+          const SizedBox(height: 10),
+
+          Card(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 4,
+              ),
+              leading: Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: primary.withValues(alpha: 0.1),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.auto_awesome_rounded,
+                  color: primary,
+                  size: 22,
+                ),
+              ),
+              title: const Text(
+                'Catat Otomatis (E-Wallet & Bank)',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+              ),
+              subtitle: Text(
+                'Deteksi dari notifikasi, screenshot, dan struk transfer',
+                style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+              ),
+              trailing: Icon(
+                Icons.chevron_right_rounded,
+                color: Colors.grey.shade400,
+              ),
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const AutoRecordSettingsScreen(),
+                  ),
+                );
+              },
             ),
           ),
           const SizedBox(height: 24),
